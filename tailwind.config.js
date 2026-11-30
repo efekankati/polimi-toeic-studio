@@ -16,6 +16,13 @@ export default {
         ],
         mono: ['"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
+      opacity: {
+        12: '0.12',
+      },
+      boxShadow: {
+        '2xs': '0 1px 2px 0 rgba(0, 0, 0, 0.04)',
+        xs: '0 1px 3px 0 rgba(0, 0, 0, 0.06)',
+      },
       colors: {
         ios: {
           blue: '#007AFF',
