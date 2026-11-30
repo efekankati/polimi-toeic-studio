@@ -9,11 +9,15 @@ import {
   listSpeakingTasks,
   listWritingTasks,
   listTengQuestions,
+  recordExamAttempt,
+  getTestAttemptSummaries,
+  getTestSummary,
   saveCachedEvaluation,
   getCachedEvaluation,
   upsertSrsMistake,
   listSrsMistakes,
 } from '../src/server/db';
+import { assembleLrTest } from '../src/server/banks/lrPacks';
 import { ensureLocalHttpsCerts } from '../src/server/certs';
 import {
   calculateScaledSectionLr,
@@ -173,7 +177,61 @@ upsertSrsMistake({
 });
 assert.ok(listSrsMistakes().length >= 1);
 
+// 6. 10 Tests per Category & Attempt Summaries Verification
+for (let t = 1; t <= 10; t++) {
+  const spkTest = listSpeakingTasks(t);
+  assert.equal(spkTest.length, 11, `Speaking Test ${t} must provide 11 tasks`);
+
+  const wrtTest = listWritingTasks(t);
+  assert.equal(wrtTest.length, 8, `Writing Test ${t} must provide 8 tasks`);
+
+  const tengTest = listTengQuestions(t);
+  assert.equal(tengTest.length, 30, `TENG Test ${t} must provide 30 questions`);
+
+  const lrMock = assembleLrTest(lrGroups, { testNumber: t, fullMock: true });
+  const mockQCount = lrMock.flatMap((g) => g.questions).length;
+  assert.equal(mockQCount, 200, `L&R Mock Test ${t} must assemble 200 questions`);
+
+  const lrMini = assembleLrTest(lrGroups, { testNumber: t, preset: 'mini25' });
+  const miniQCount = lrMini.flatMap((g) => g.questions).length;
+  assert.equal(miniQCount, 25, `L&R Mini Test ${t} must assemble 25 questions`);
+}
+
+// 7. Test Attempt Summary Verification
+recordExamAttempt({
+  id: 'verify-attempt-lr1',
+  examType: 'lr_mock',
+  partKey: 'LR_MOCK_TEST_1',
+  rawScore: 175,
+  maxRawScore: 200,
+  scaledScore: 840,
+  maxScaledScore: 990,
+  listeningScaled: 430,
+  readingScaled: 410,
+});
+recordExamAttempt({
+  id: 'verify-attempt-teng2',
+  examType: 'teng',
+  partKey: 'TENG_TEST_2',
+  rawScore: 27,
+  maxRawScore: 30,
+  scaledScore: 27,
+  maxScaledScore: 30,
+});
+
+const summaries = getTestAttemptSummaries();
+assert.ok(summaries['LR_MOCK_TEST_1'], 'LR_MOCK_TEST_1 summary must exist');
+assert.equal(summaries['LR_MOCK_TEST_1'].bestScore, 840);
+assert.equal(summaries['LR_MOCK_TEST_1'].passed, true);
+assert.equal(summaries['LR_MOCK_TEST_1'].listeningScaled, 430);
+assert.equal(summaries['LR_MOCK_TEST_1'].readingScaled, 410);
+
+assert.ok(summaries['TENG_TEST_2'], 'TENG_TEST_2 summary must exist');
+assert.equal(summaries['TENG_TEST_2'].bestScore, 27);
+assert.equal(summaries['TENG_TEST_2'].passed, true);
+
 // Clean up verification artifacts so fresh workspace starts pristine
+db.prepare("DELETE FROM exam_attempts WHERE id IN ('verify-attempt-lr1', 'verify-attempt-teng2')").run();
 db.prepare("DELETE FROM ai_eval_cache WHERE sha256_key = 'verify-sha256-key'").run();
 db.prepare("DELETE FROM token_telemetry WHERE purpose = 'sw_evaluation_dedup_hit'").run();
 db.prepare("DELETE FROM srs_mistakes WHERE dedup_key = 'verify-srs-1'").run();

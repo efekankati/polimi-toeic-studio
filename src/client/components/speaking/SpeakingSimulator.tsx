@@ -15,7 +15,7 @@ import type {
   SpeakingTaskSpec,
   MultiAgentEvaluation,
 } from '../../../shared/types';
-import { clientApi } from '../../utils/api';
+import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import {
   SafariAudioRecorder,
   type RecordedAudioResult,
@@ -29,6 +29,7 @@ import {
   rubricToScaled200,
 } from '../../../shared/etsScoring';
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
+import TestBriefingCard from '../common/TestBriefingCard';
 
 const SCHEDULE_REFERENCE_ANSWERS: Record<number, string> = {
   8: 'The first keynote lecture is "Grid-Scale Battery Storage" by Dr. Hannah Lindqvist from 10:00 to 11:15 A.M. in Auditorium A.',
@@ -38,6 +39,8 @@ const SCHEDULE_REFERENCE_ANSWERS: Record<number, string> = {
 
 interface Props {
   mode: 'practice' | 'mini' | 'mock';
+  testNumber?: number;
+  skipBriefing?: boolean;
   initialQuestionNumber?: number;
   settings: AppSettings;
   onBack: () => void;
@@ -48,6 +51,8 @@ type SimPhase = 'idle' | 'reading_schedule' | 'playing_prompt' | 'prep' | 'recor
 
 export default function SpeakingSimulator({
   mode,
+  testNumber = 1,
+  skipBriefing = false,
   initialQuestionNumber = 1,
   settings,
   onBack,
@@ -66,24 +71,47 @@ export default function SpeakingSimulator({
   const [sessionEvals, setSessionEvals] = useState<Record<string, MultiAgentEvaluation>>({});
   const [showRefAnswer, setShowRefAnswer] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [inBriefing, setInBriefing] = useState(mode !== 'practice' && !skipBriefing);
+  const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [activeCheckpointData, setActiveCheckpointData] = useState<{
+    label: string;
+    updatedAt: string;
+  } | null>(null);
 
   const recorderRef = useRef<SafariAudioRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sessionKey =
-    mode === 'mock' ? 'speaking_mock' : mode === 'mini' ? 'speaking_mini' : 'speaking_practice';
+    mode === 'mock'
+      ? `speaking_mock_t${testNumber}`
+      : mode === 'mini'
+      ? `speaking_mini_t${testNumber}`
+      : 'speaking_practice';
+  const partKey = mode === 'mock' ? `SPK_MOCK_TEST_${testNumber}` : `SPK_MINI_TEST_${testNumber}`;
 
   useEffect(() => {
     Promise.all([
-      clientApi.getSpeakingBank(),
+      clientApi.getSpeakingBank(testNumber),
       clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
-    ]).then(([res, cpRes]) => {
+      mode !== 'practice'
+        ? clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null }))
+        : Promise.resolve({ summary: null }),
+    ]).then(([res, cpRes, sumRes]) => {
       const rawList = res.tasks || [];
       const list =
         mode === 'mini'
           ? rawList.filter((t) => [1, 3, 6, 9, 11].includes(t.questionNumber))
           : rawList;
       setTasks(list);
+      if (sumRes.summary) {
+        setPastSummary(sumRes.summary);
+      }
       const savedQNum = cpRes.checkpoint?.state?.qNum as number | undefined;
+      if (cpRes.checkpoint) {
+        setActiveCheckpointData({
+          label: cpRes.checkpoint.label || 'In-Progress Speaking Session',
+          updatedAt: cpRes.checkpoint.updatedAt || '',
+        });
+      }
       const targetQ = savedQNum || initialQuestionNumber;
       const foundIdx = list.findIndex((t) => t.questionNumber === targetQ);
       if (foundIdx >= 0) setTaskIdx(foundIdx);
@@ -93,7 +121,7 @@ export default function SpeakingSimulator({
       stopAllSpeech();
       recorderRef.current?.cancel();
     };
-  }, [initialQuestionNumber, sessionKey, mode]);
+  }, [initialQuestionNumber, sessionKey, mode, testNumber, partKey]);
 
   const activeTask = tasks[taskIdx];
 
@@ -215,6 +243,62 @@ export default function SpeakingSimulator({
 
   if (!activeTask) {
     return <div className="py-16 text-center text-slate-500">Loading Speaking Studio...</div>;
+  }
+
+  // Pre-Test Briefing / Starter Page
+  if (inBriefing && mode !== 'practice') {
+    const isMock = mode === 'mock';
+    return (
+      <TestBriefingCard
+        title={
+          isMock
+            ? `TOEIC Speaking Mock Exam • Test ${testNumber}`
+            : `Speaking Express Mini-Test • Test ${testNumber}`
+        }
+        categoryLabel={
+          isMock
+            ? 'Official 11-Task ETS Speaking Simulation'
+            : 'Express 5-Task Speaking Mini-Test'
+        }
+        testNumber={testNumber}
+        partKey={partKey}
+        durationMinutes={isMock ? 20 : 8}
+        questionCount={isMock ? 11 : 5}
+        benchmarkTarget={{
+          label: 'Polimi S&W Target',
+          scoreRequirement: '160 / 200',
+        }}
+        partsOverview={
+          isMock
+            ? [
+                { name: 'Q1–Q2 Read a Text Aloud', detail: '45s prep / 45s speak (0–3)' },
+                { name: 'Q3–Q4 Describe a Picture', detail: '45s prep / 30s speak (0–3)' },
+                { name: 'Q5–Q7 Respond to Questions', detail: '3s prep / 15–30s speak (0–3)' },
+                { name: 'Q8–Q10 Schedule Information', detail: '45s read + 15–30s speak (0–3)' },
+                { name: 'Q11 Express an Opinion', detail: '45s prep / 60s speak (High Wt 0–5)' },
+              ]
+            : [
+                {
+                  name: '5 Core Speaking Tasks',
+                  detail: 'Q1 Read, Q3 Picture, Q6 Q&A, Q9 Schedule, Q11 Opinion',
+                },
+                { name: 'Composite ETS Scaling', detail: '0–200 Scaled Score' },
+              ]
+        }
+        instructions={[
+          'Microphone recording starts automatically after the preparation countdown beep.',
+          'Schedule task Q10 audio prompt is played twice per official ETS rules.',
+          'Each response is evaluated across Pronunciation, Intonation, Grammar, and Coherence.',
+        ]}
+        summary={pastSummary}
+        activeCheckpoint={activeCheckpointData}
+        onStart={() => setInBriefing(false)}
+        onResumeCheckpoint={() => {
+          setInBriefing(false);
+        }}
+        onBack={onBack}
+      />
+    );
   }
 
   const completedEvals = Object.values(sessionEvals);

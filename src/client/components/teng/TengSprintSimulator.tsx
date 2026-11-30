@@ -1,14 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, CheckCircle2, XCircle, ArrowLeft, Award, Eye } from 'lucide-react';
 import type { TengQuestion } from '../../../shared/types';
-import { clientApi } from '../../utils/api';
+import { clientApi, type TestAttemptSummary } from '../../utils/api';
+import TestBriefingCard from '../common/TestBriefingCard';
 
 interface Props {
+  testNumber?: number;
+  skipBriefing?: boolean;
   onBack: () => void;
   onAttemptSaved: () => void;
 }
 
-export default function TengSprintSimulator({ onBack, onAttemptSaved }: Props) {
+export default function TengSprintSimulator({
+  testNumber = 1,
+  skipBriefing = false,
+  onBack,
+  onAttemptSaved,
+}: Props) {
   const [questions, setQuestions] = useState<TengQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
@@ -17,43 +25,60 @@ export default function TengSprintSimulator({ onBack, onAttemptSaved }: Props) {
   const [secondsLeft, setSecondsLeft] = useState(15 * 60); // 15 minutes
   const [submitted, setSubmitted] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [inBriefing, setInBriefing] = useState(!skipBriefing);
+  const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [activeCheckpointData, setActiveCheckpointData] = useState<{
+    label: string;
+    updatedAt: string;
+  } | null>(null);
+
+  const sessionKey = `teng_test_${testNumber}`;
+  const partKey = `TENG_TEST_${testNumber}`;
 
   useEffect(() => {
     Promise.all([
-      clientApi.getTengBank(),
-      clientApi.getCheckpoint('teng_sprint').catch(() => ({ checkpoint: null })),
-    ]).then(([res, cpRes]) => {
+      clientApi.getTengBank(testNumber),
+      clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
+      clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null })),
+    ]).then(([res, cpRes, sumRes]) => {
       setQuestions(res.questions || []);
+      if (sumRes.summary) {
+        setPastSummary(sumRes.summary);
+      }
       const saved = cpRes.checkpoint?.state;
       if (saved && saved.answers && Object.keys(saved.answers as object).length > 0) {
+        setActiveCheckpointData({
+          label: cpRes.checkpoint?.label || 'In-Progress TENG Sprint',
+          updatedAt: cpRes.checkpoint?.updatedAt || '',
+        });
         setAnswers((saved.answers as Record<string, number>) || {});
         if (typeof saved.secondsLeft === 'number') setSecondsLeft(saved.secondsLeft);
       }
       setHydrated(true);
     });
-  }, []);
+  }, [testNumber, sessionKey, partKey]);
 
   useEffect(() => {
     if (!hydrated || submitted || Object.keys(answers).length === 0) return;
     const t = setTimeout(() => {
       clientApi
-        .saveCheckpoint('teng_sprint', {
+        .saveCheckpoint(sessionKey, {
           moduleKind: 'teng',
-          label: `Polimi TENG Sprint (${Object.keys(answers).length}/${questions.length || 30} answered)`,
-          state: { routeMeta: {}, answers, secondsLeft },
+          label: `Polimi TENG Sprint Test ${testNumber} (${Object.keys(answers).length}/${questions.length || 30} answered)`,
+          state: { routeMeta: { testNumber }, answers, secondsLeft },
         })
         .catch(() => {});
     }, 800);
     return () => clearTimeout(t);
-  }, [hydrated, submitted, answers, secondsLeft, questions.length]);
+  }, [hydrated, submitted, answers, secondsLeft, questions.length, sessionKey, testNumber]);
 
   useEffect(() => {
-    if (submitted || !questions.length) return;
+    if (inBriefing || submitted || !questions.length) return;
     const t = setInterval(() => {
       setSecondsLeft((s) => (s > 1 ? s - 1 : 0));
     }, 1000);
     return () => clearInterval(t);
-  }, [submitted, questions.length]);
+  }, [inBriefing, submitted, questions.length]);
 
   const rawScore = questions.reduce(
     (acc, q) => acc + (answers[q.id] === q.correctIndex ? 1 : 0),
@@ -62,8 +87,8 @@ export default function TengSprintSimulator({ onBack, onAttemptSaved }: Props) {
 
   async function handleSubmit() {
     setSubmitted(true);
-    await clientApi.deleteCheckpoint('teng_sprint').catch(() => {});
-    await clientApi.submitTengAttempt(rawScore, questions.length || 30);
+    await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
+    await clientApi.submitTengAttempt(rawScore, questions.length || 30, testNumber);
     onAttemptSaved();
   }
 
@@ -73,6 +98,40 @@ export default function TengSprintSimulator({ onBack, onAttemptSaved }: Props) {
     submitted && filterMode === 'wrong'
       ? questions.filter((q) => answers[q.id] !== q.correctIndex)
       : questions;
+
+  if (inBriefing && !submitted) {
+    return (
+      <TestBriefingCard
+        title={`Polimi TENG Sprint • Test ${testNumber}`}
+        categoryLabel="Official Politecnico di Milano English OFA Test"
+        testNumber={testNumber}
+        partKey={partKey}
+        durationMinutes={15}
+        questionCount={questions.length || 30}
+        benchmarkTarget={{
+          label: 'Polimi OFA Exemption',
+          scoreRequirement: '≥ 24 / 30 Correct',
+        }}
+        partsOverview={[
+          { name: 'Grammar & Syntax (Q1–Q12)', detail: 'Conditionals, inversions, tenses' },
+          { name: 'Vocabulary & False Friends (Q13–Q25)', detail: 'Business collocations, Italian calques' },
+          { name: 'Reading Comprehension (Q26–Q30)', detail: 'Short technical & academic passages' },
+        ]}
+        instructions={[
+          'You need at least 24/30 (80%) to achieve full OFA exemption at Politecnico di Milano.',
+          'There is no negative marking for incorrect guesses.',
+          'Complete Answer Key with Italian explanations is displayed upon submission.',
+        ]}
+        summary={pastSummary}
+        activeCheckpoint={activeCheckpointData}
+        onStart={() => setInBriefing(false)}
+        onResumeCheckpoint={() => {
+          setInBriefing(false);
+        }}
+        onBack={onBack}
+      />
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-4">

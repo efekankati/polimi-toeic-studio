@@ -14,11 +14,14 @@ import {
   ListChecks,
 } from 'lucide-react';
 import type { LRPart, LRStimulusGroup, LRQuestionItem } from '../../../shared/types';
-import { clientApi } from '../../utils/api';
+import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import { playPromptOrScript, stopAllSpeech } from '../../utils/safariAudio';
+import TestBriefingCard from '../common/TestBriefingCard';
 
 export interface LrLaunchConfig {
   mode: 'drill' | 'mini' | 'mock';
+  testNumber?: number;
+  skipBriefing?: boolean;
   part?: LRPart;
   preset?: 'mini25' | 'mini50' | 'listening_mini' | 'reading_mini' | 'full200';
   customParts?: number[];
@@ -87,6 +90,12 @@ export default function LrSimulator({
   const [customAudioUrls, setCustomAudioUrls] = useState<Record<string, string>>({});
   const [statusMsg, setStatusMsg] = useState('');
   const [hydrated, setHydrated] = useState(false);
+  const [inBriefing, setInBriefing] = useState(!config.skipBriefing);
+  const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [activeCheckpointData, setActiveCheckpointData] = useState<{
+    label: string;
+    updatedAt: string;
+  } | null>(null);
 
   const sessionKey = useMemo(() => {
     if (config.mode === 'mock') return 'lr_mock';
@@ -120,6 +129,10 @@ export default function LrSimulator({
         const cpRes = await clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null }));
         const saved = cpRes.checkpoint?.state;
         if (saved && Array.isArray(saved.groups) && saved.groups.length > 0) {
+          setActiveCheckpointData({
+            label: cpRes.checkpoint?.label || 'In-Progress Exam',
+            updatedAt: cpRes.checkpoint?.updatedAt || '',
+          });
           setGroups(saved.groups as LRStimulusGroup[]);
           setGroupIdx(Number(saved.groupIdx || 0));
           setAnswers((saved.answers as Record<string, number>) || {});
@@ -139,6 +152,7 @@ export default function LrSimulator({
         preset: config.preset,
         parts: config.customParts,
         count: config.customCount,
+        testNumber: config.testNumber || 1,
       });
       setGroups(res.groups || []);
       setGroupIdx(0);
@@ -160,12 +174,29 @@ export default function LrSimulator({
   }, [sessionKey]);
 
   useEffect(() => {
-    if (submittedResult || loading || !groups.length) return;
+    const isMock = config.mode === 'mock';
+    const testNum = config.testNumber || 1;
+    const pKey = isMock
+      ? `LR_MOCK_TEST_${testNum}`
+      : config.preset
+      ? `LR_MINI_TEST_${testNum}`
+      : `LR_DRILL_${config.part || 'custom'}`;
+
+    clientApi
+      .getAttemptSummary(pKey)
+      .then((res) => {
+        if (res.summary) setPastSummary(res.summary);
+      })
+      .catch(() => {});
+  }, [config]);
+
+  useEffect(() => {
+    if (inBriefing || submittedResult || loading || !groups.length) return;
     const t = setInterval(() => {
       setSecondsLeft((s) => (s > 1 ? s - 1 : 0));
     }, 1000);
     return () => clearInterval(t);
-  }, [submittedResult, loading, groups.length]);
+  }, [inBriefing, submittedResult, loading, groups.length]);
 
   const allQuestions = useMemo<LRQuestionItem[]>(
     () => groups.flatMap((g) => g.questions),
@@ -283,7 +314,9 @@ export default function LrSimulator({
     stopAllSpeech();
     await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
     const res = await clientApi.submitLrAttempt({
-      mode: config.mode === 'mock' ? 'mock' : 'drill',
+      mode: config.mode === 'mock' ? 'mock' : 'mini',
+      testNumber: config.testNumber || 1,
+      preset: config.preset,
       answers,
       questions: allQuestions as unknown as Array<Record<string, unknown>>,
     });
@@ -324,6 +357,54 @@ export default function LrSimulator({
 
   if (loading) {
     return <div className="py-16 text-center text-slate-500">Loading ETS L&amp;R Engine...</div>;
+  }
+
+  // Pre-Test Briefing / Starter Page (Timer does not run until candidate explicitly taps "Start Test")
+  if (inBriefing && !submittedResult) {
+    const isMock = config.mode === 'mock';
+    const testNum = config.testNumber || 1;
+    const partKey = isMock
+      ? `LR_MOCK_TEST_${testNum}`
+      : config.preset
+      ? `LR_MINI_TEST_${testNum}`
+      : `LR_DRILL_${config.part || 'custom'}`;
+
+    return (
+      <TestBriefingCard
+        title={headerTitle}
+        categoryLabel={isMock ? 'Full 2-Hour ETS Simulation' : 'Express L&R Simulation'}
+        testNumber={testNum}
+        partKey={partKey}
+        durationMinutes={defaultMinutes}
+        questionCount={allQuestions.length || (isMock ? 200 : config.preset === 'mini50' ? 50 : 25)}
+        benchmarkTarget={{
+          label: 'Polimi Magistrale Goal',
+          scoreRequirement: '785 / 990',
+        }}
+        partsOverview={
+          isMock
+            ? [
+                { name: 'Listening Section (Parts 1–4)', detail: '100 Questions • 45 Minutes' },
+                { name: 'Reading Section (Parts 5–7)', detail: '100 Questions • 75 Minutes' },
+              ]
+            : [
+                { name: 'Balanced 4–7 Part Slice', detail: `${allQuestions.length || 25} Questions` },
+                { name: 'Instant / Post-Test Key', detail: 'ETS Scaled 10–990 Estimate' },
+              ]
+        }
+        instructions={[
+          'Listening audio can only be played once in official test mode.',
+          'Double/Triple passages in Part 7 can be viewed side-by-side or tabbed on mobile.',
+        ]}
+        summary={pastSummary}
+        activeCheckpoint={activeCheckpointData}
+        onStart={() => setInBriefing(false)}
+        onResumeCheckpoint={() => {
+          setInBriefing(false);
+        }}
+        onBack={onBack}
+      />
+    );
   }
 
   if (!activeGroup) {

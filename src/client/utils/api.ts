@@ -31,6 +31,18 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export interface TestAttemptSummary {
+  partKey: string;
+  attemptsCount: number;
+  bestScore: number;
+  maxScore: number;
+  lastScore: number;
+  lastTakenAt: string;
+  listeningScaled?: number | null;
+  readingScaled?: number | null;
+  passed?: boolean;
+}
+
 export interface BootstrapResponse {
   settings: AppSettings;
   dashboard: {
@@ -68,6 +80,7 @@ export interface BootstrapResponse {
     routeMeta: Record<string, unknown>;
     updatedAt: string;
   }>;
+  testSummaries?: Record<string, TestAttemptSummary>;
   network: { lanIps: string[]; apiPort: number; httpsPort: number; clientPort: number };
 }
 
@@ -95,6 +108,7 @@ export const clientApi = {
     preset?: string;
     parts?: number[];
     count?: number;
+    testNumber?: number;
   }) => {
     const q = new URLSearchParams();
     if (options?.part) q.set('part', String(options.part));
@@ -102,23 +116,41 @@ export const clientApi = {
     if (options?.preset) q.set('preset', options.preset);
     if (options?.parts?.length) q.set('parts', options.parts.join(','));
     if (options?.count) q.set('count', String(options.count));
-    return apiFetch<{ groups: LRStimulusGroup[] }>(`/api/bank/lr?${q.toString()}`);
+    if (options?.testNumber) q.set('testNumber', String(options.testNumber));
+    return apiFetch<{ groups: LRStimulusGroup[]; testNumber?: number }>(`/api/bank/lr?${q.toString()}`);
   },
 
-  getSpeakingBank: () => apiFetch<{ tasks: SpeakingTaskSpec[] }>('/api/bank/speaking'),
+  getSpeakingBank: (testNumber?: number) => {
+    const q = testNumber ? `?testNumber=${testNumber}` : '';
+    return apiFetch<{ tasks: SpeakingTaskSpec[]; testNumber?: number }>(`/api/bank/speaking${q}`);
+  },
 
-  getWritingBank: () => apiFetch<{ tasks: WritingTaskSpec[] }>('/api/bank/writing'),
+  getWritingBank: (testNumber?: number) => {
+    const q = testNumber ? `?testNumber=${testNumber}` : '';
+    return apiFetch<{ tasks: WritingTaskSpec[]; testNumber?: number }>(`/api/bank/writing${q}`);
+  },
 
-  getTengBank: () => apiFetch<{ questions: TengQuestion[] }>('/api/bank/teng'),
+  getTengBank: (testNumber?: number) => {
+    const q = testNumber ? `?testNumber=${testNumber}` : '';
+    return apiFetch<{ questions: TengQuestion[]; testNumber?: number }>(`/api/bank/teng${q}`);
+  },
+
+  getAttemptSummary: (partKey: string) =>
+    apiFetch<{ summary: TestAttemptSummary | null }>(
+      `/api/attempts/summary?partKey=${encodeURIComponent(partKey)}`
+    ),
 
   submitLrAttempt: (payload: {
-    mode: 'drill' | 'mock';
+    mode: 'drill' | 'mini' | 'mock';
+    testNumber?: number;
+    preset?: string;
     answers: Record<string, number>;
     questions: Array<Record<string, unknown>>;
   }) =>
     apiFetch<{
       ok: boolean;
       attemptId: string;
+      partKey?: string;
       listeningCorrect: number;
       listeningTotal: number;
       listeningScaled: number | null;
@@ -131,10 +163,34 @@ export const clientApi = {
       body: JSON.stringify(payload),
     }),
 
-  submitTengAttempt: (rawCorrect: number, total: number) =>
-    apiFetch<{ ok: boolean; passedOfa: boolean }>('/api/teng/submit', {
+  submitTengAttempt: (rawCorrect: number, total: number, testNumber?: number) =>
+    apiFetch<{ ok: boolean; partKey?: string; passedOfa: boolean }>('/api/teng/submit', {
       method: 'POST',
-      body: JSON.stringify({ rawCorrect, total }),
+      body: JSON.stringify({ rawCorrect, total, testNumber }),
+    }),
+
+  submitSpeakingAttempt: (payload: {
+    mode: 'mock' | 'mini';
+    testNumber?: number;
+    scaledScore: number;
+    rawScore?: number;
+    maxRawScore?: number;
+  }) =>
+    apiFetch<{ ok: boolean; partKey?: string }>('/api/speaking/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  submitWritingAttempt: (payload: {
+    mode: 'mock' | 'mini';
+    testNumber?: number;
+    scaledScore: number;
+    rawScore?: number;
+    maxRawScore?: number;
+  }) =>
+    apiFetch<{ ok: boolean; partKey?: string }>('/api/writing/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   evaluateSpeaking: (payload: {
