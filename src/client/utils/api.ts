@@ -81,11 +81,17 @@ export interface BootstrapResponse {
     updatedAt: string;
   }>;
   testSummaries?: Record<string, TestAttemptSummary>;
+  progressResetEpoch?: number;
   network: { lanIps: string[]; apiPort: number; httpsPort: number; clientPort: number };
 }
 
 export const clientApi = {
   getBootstrap: () => apiFetch<BootstrapResponse>('/api/bootstrap'),
+
+  resetProgress: () =>
+    apiFetch<{ ok: boolean }>('/api/progress/reset', {
+      method: 'POST',
+    }),
 
   updateSettings: (patch: Record<string, unknown>) =>
     apiFetch<{ ok: boolean; settings: AppSettings }>('/api/settings', {

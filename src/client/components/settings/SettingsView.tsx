@@ -9,6 +9,8 @@ import {
   Loader2,
   Sparkles,
   Download,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import type { AppSettings, ThinkingLevelSetting, PolimiPresetId } from '../../../shared/types';
 import { clientApi, type BootstrapResponse } from '../../utils/api';
@@ -20,6 +22,7 @@ interface Props {
   costTracker: BootstrapResponse['dashboard']['costTracker'];
   network: BootstrapResponse['network'];
   onSettingsUpdated: (s: AppSettings) => void;
+  onResetAllProgress?: () => void;
 }
 
 export default function SettingsView({
@@ -27,12 +30,35 @@ export default function SettingsView({
   costTracker,
   network,
   onSettingsUpdated,
+  onResetAllProgress,
 }: Props) {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [testingKey, setTestingKey] = useState(false);
   const [keyMsg, setKeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(settings);
+  const [resetting, setResetting] = useState(false);
+  const [resetMsg, setResetMsg] = useState('');
+
+  async function handleResetProgress() {
+    if (!window.confirm('Reset all progress to Level 0? This will wipe all test attempts, saved checkpoints, and SRS cards, starting you with a completely fresh slate.')) {
+      return;
+    }
+    setResetting(true);
+    setResetMsg('');
+    try {
+      await clientApi.resetProgress();
+      localStorage.removeItem('polimi_active_module');
+      setResetMsg('All student progress has been reset to Level 0. Fresh start ready!');
+      if (onResetAllProgress) {
+        onResetAllProgress();
+      }
+    } catch (err: unknown) {
+      setResetMsg(err instanceof Error ? err.message : 'Reset failed');
+    } finally {
+      setResetting(false);
+    }
+  }
 
   async function handleSavePatch(patch: Partial<AppSettings>) {
     const merged = { ...form, ...patch };
@@ -540,6 +566,44 @@ export default function SettingsView({
             <Download className="w-4 h-4" />
             <span>Download Local Root CA (polimi-toeic-root-ca.crt)</span>
           </a>
+        </div>
+      </section>
+
+      {/* 6. RESET ALL STUDENT PROGRESS (LEVEL 0 CLEAN SLATE) */}
+      <section className="ios-card p-5 space-y-4 border border-red-500/20 bg-red-500/[0.02]">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-[#FF3B30]/15 text-[#FF3B30] flex items-center justify-center">
+            <RotateCcw className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="font-semibold text-[16px] text-[#FF3B30]">Reset Student Progress to Level 0</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Fresh start: completely wipe all exam scores, checkpoints, radar stats, and SRS cards.
+            </p>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          This resets your account to <strong>Level 0 (0% progress)</strong>. Your Gemini API key and server preferences remain safely stored in the vault, but all prior test attempts, rolling scores, and mistake notebooks will be permanently cleared.
+        </p>
+
+        {resetMsg && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-medium flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{resetMsg}</span>
+          </div>
+        )}
+
+        <div>
+          <button
+            type="button"
+            onClick={handleResetProgress}
+            disabled={resetting}
+            className="px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm bg-[#FF3B30] hover:bg-[#FF3B30]/90 text-white transition inline-flex items-center gap-2 shadow-sm disabled:opacity-50"
+          >
+            {resetting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+            <span>Reset All Progress to Level 0</span>
+          </button>
         </div>
       </section>
     </div>

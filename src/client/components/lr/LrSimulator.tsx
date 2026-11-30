@@ -98,12 +98,13 @@ export default function LrSimulator({
   } | null>(null);
 
   const sessionKey = useMemo(() => {
-    if (config.mode === 'mock') return 'lr_mock';
-    if (config.preset) return `lr_${config.preset}`;
+    const t = config.testNumber || 1;
+    if (config.mode === 'mock') return `lr_mock_t${t}`;
+    if (config.preset) return `lr_${config.preset}_t${t}`;
     if (config.customParts?.length) {
-      return `lr_custom_${config.customParts.join('_')}_${config.customCount || 20}`;
+      return `lr_custom_${config.customParts.join('_')}_${config.customCount || 20}_t${t}`;
     }
-    return `lr_drill_p${config.part || 'all'}`;
+    return `lr_drill_p${config.part || 'all'}_t${t}`;
   }, [config]);
 
   const headerTitle =

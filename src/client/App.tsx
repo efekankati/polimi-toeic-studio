@@ -72,6 +72,16 @@ export default function App() {
 
   const loadBootstrap = useCallback(async () => {
     const res = await clientApi.getBootstrap();
+    // Fresh-start support: if server progress was reset, drop remembered tab / open test in this browser
+    const epoch = String(res.progressResetEpoch || 0);
+    const seen = localStorage.getItem('polimi_reset_epoch');
+    if (seen !== epoch) {
+      localStorage.removeItem('polimi_active_module');
+      localStorage.removeItem('polimi_last_tab');
+      setActiveModule(null);
+      setTab('home');
+      localStorage.setItem('polimi_reset_epoch', epoch);
+    }
     setData(res);
   }, []);
 
@@ -414,6 +424,7 @@ export default function App() {
                   onSettingsUpdated={(s) =>
                     setData((prev) => (prev ? { ...prev, settings: s } : prev))
                   }
+                  onResetAllProgress={loadBootstrap}
                 />
               )}
             </motion.div>

@@ -292,7 +292,7 @@ export default function HomeDashboard({
 
         <button
           type="button"
-          onClick={() => onLaunchLr('drill', 5)}
+          onClick={() => onLaunchLr('drill', 1)}
           className="ios-card p-5 text-left hover:border-[#007AFF]/40 transition flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">
@@ -311,7 +311,7 @@ export default function HomeDashboard({
 
         <button
           type="button"
-          onClick={() => onLaunchSpeaking(11)}
+          onClick={() => onLaunchSpeaking(1)}
           className="ios-card p-5 text-left hover:border-[#FF2D55]/40 transition flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">
@@ -330,7 +330,7 @@ export default function HomeDashboard({
 
         <button
           type="button"
-          onClick={() => onLaunchWriting(6)}
+          onClick={() => onLaunchWriting(1)}
           className="ios-card p-5 text-left hover:border-[#5856D6]/40 transition flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">
