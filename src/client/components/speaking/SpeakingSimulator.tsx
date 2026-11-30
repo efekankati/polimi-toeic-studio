@@ -57,12 +57,18 @@ export default function SpeakingSimulator({
 
   const recorderRef = useRef<SafariAudioRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sessionKey = mode === 'mock' ? 'speaking_mock' : 'speaking_practice';
 
   useEffect(() => {
-    clientApi.getSpeakingBank().then((res) => {
+    Promise.all([
+      clientApi.getSpeakingBank(),
+      clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
+    ]).then(([res, cpRes]) => {
       const list = res.tasks || [];
       setTasks(list);
-      const foundIdx = list.findIndex((t) => t.questionNumber === initialQuestionNumber);
+      const savedQNum = cpRes.checkpoint?.state?.qNum as number | undefined;
+      const targetQ = savedQNum || initialQuestionNumber;
+      const foundIdx = list.findIndex((t) => t.questionNumber === targetQ);
       if (foundIdx >= 0) setTaskIdx(foundIdx);
     });
     return () => {
@@ -70,7 +76,7 @@ export default function SpeakingSimulator({
       stopAllSpeech();
       recorderRef.current?.cancel();
     };
-  }, [initialQuestionNumber]);
+  }, [initialQuestionNumber, sessionKey]);
 
   const activeTask = tasks[taskIdx];
 
@@ -235,6 +241,13 @@ export default function SpeakingSimulator({
                 setRecording(null);
                 setEvaluation(null);
                 setErrorMsg('');
+                clientApi
+                  .saveCheckpoint(sessionKey, {
+                    moduleKind: 'speaking',
+                    label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Studio'} (Up to Q${t.questionNumber}/11)`,
+                    state: { routeMeta: { mode, qNum: t.questionNumber }, qNum: t.questionNumber },
+                  })
+                  .catch(() => {});
               }}
               className={`w-7 h-7 rounded-lg text-xs font-bold tabular-nums transition ${
                 idx === taskIdx

@@ -43,19 +43,41 @@ export default function WritingSimulator({
   const [grading, setGrading] = useState(false);
   const [evaluations, setEvaluations] = useState<Record<string, MultiAgentEvaluation>>({});
   const [errorMsg, setErrorMsg] = useState('');
+  const [hydrated, setHydrated] = useState(false);
+
+  const sessionKey = mode === 'mock' ? 'writing_mock' : 'writing_practice';
 
   useEffect(() => {
-    clientApi.getWritingBank().then((res) => {
+    Promise.all([
+      clientApi.getWritingBank(),
+      clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
+    ]).then(([res, cpRes]) => {
       const list = res.tasks || [];
       setTasks(list);
+
+      const saved = cpRes.checkpoint?.state;
+      if (saved && saved.drafts && Object.keys(saved.drafts as object).length > 0) {
+        setDrafts((saved.drafts as Record<string, string>) || {});
+        setLockedTasks((saved.lockedTasks as Record<string, boolean>) || {});
+        setCheckedDirectives((saved.checkedDirectives as Record<string, boolean>) || {});
+        const sIdx = typeof saved.taskIdx === 'number' ? saved.taskIdx : 0;
+        setTaskIdx(sIdx);
+        if (typeof saved.secondsLeft === 'number') {
+          setSecondsLeft(saved.secondsLeft);
+        }
+        setHydrated(true);
+        return;
+      }
+
       const idx = list.findIndex((t) => t.questionNumber === initialQuestionNumber);
       const startIdx = idx >= 0 ? idx : 0;
       setTaskIdx(startIdx);
       if (list[startIdx]) {
         setSecondsLeft(list[startIdx].allocatedMinutes * 60);
       }
+      setHydrated(true);
     });
-  }, [initialQuestionNumber]);
+  }, [initialQuestionNumber, sessionKey]);
 
   const activeTask = tasks[taskIdx];
 
@@ -83,6 +105,44 @@ export default function WritingSimulator({
   }, [activeTask, lockedTasks]);
 
   const currentText = activeTask ? drafts[activeTask.id] || '' : '';
+
+  // Auto-save Writing drafts, directive checkboxes, and countdown timer to SQLite
+  useEffect(() => {
+    if (!hydrated || !tasks.length) return;
+    const nonEmptyCount = Object.values(drafts).filter((d) => d && d.trim().length > 0).length;
+    if (nonEmptyCount === 0) return;
+
+    const buildPayload = () => ({
+      moduleKind: 'writing' as const,
+      label: `TOEIC Writing ${mode === 'mock' ? 'Mock' : 'Studio'} (Q${
+        tasks[taskIdx]?.questionNumber || 1
+      } • ${nonEmptyCount} draft${nonEmptyCount > 1 ? 's' : ''} saved)`,
+      state: {
+        routeMeta: { mode, qNum: tasks[taskIdx]?.questionNumber || 1 },
+        taskIdx,
+        drafts,
+        lockedTasks,
+        checkedDirectives,
+        secondsLeft,
+      },
+    });
+
+    const t = setTimeout(() => {
+      clientApi.saveCheckpoint(sessionKey, buildPayload()).catch(() => {});
+    }, 800);
+
+    const handleHide = () => {
+      if (document.visibilityState === 'hidden') {
+        clientApi.saveCheckpoint(sessionKey, buildPayload(), true).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleHide);
+
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', handleHide);
+    };
+  }, [hydrated, tasks, taskIdx, drafts, lockedTasks, checkedDirectives, secondsLeft, mode, sessionKey]);
 
   // Live zero-cost Stage 0 metrics as user types!
   const liveStage0 = useMemo(() => {
@@ -133,10 +193,13 @@ export default function WritingSimulator({
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={onBack}
+            onClick={() => {
+              onAttemptSaved();
+              onBack();
+            }}
             className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
           >
-            <ArrowLeft className="w-4 h-4" /> Exit
+            <ArrowLeft className="w-4 h-4" /> Save &amp; Exit
           </button>
           <div>
             <div className="font-bold text-sm sm:text-base">{activeTask.title}</div>

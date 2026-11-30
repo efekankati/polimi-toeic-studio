@@ -13,10 +13,36 @@ export default function TengSprintSimulator({ onBack, onAttemptSaved }: Props) {
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [secondsLeft, setSecondsLeft] = useState(15 * 60); // 15 minutes
   const [submitted, setSubmitted] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    clientApi.getTengBank().then((res) => setQuestions(res.questions || []));
+    Promise.all([
+      clientApi.getTengBank(),
+      clientApi.getCheckpoint('teng_sprint').catch(() => ({ checkpoint: null })),
+    ]).then(([res, cpRes]) => {
+      setQuestions(res.questions || []);
+      const saved = cpRes.checkpoint?.state;
+      if (saved && saved.answers && Object.keys(saved.answers as object).length > 0) {
+        setAnswers((saved.answers as Record<string, number>) || {});
+        if (typeof saved.secondsLeft === 'number') setSecondsLeft(saved.secondsLeft);
+      }
+      setHydrated(true);
+    });
   }, []);
+
+  useEffect(() => {
+    if (!hydrated || submitted || Object.keys(answers).length === 0) return;
+    const t = setTimeout(() => {
+      clientApi
+        .saveCheckpoint('teng_sprint', {
+          moduleKind: 'teng',
+          label: `Polimi TENG Sprint (${Object.keys(answers).length}/${questions.length || 30} answered)`,
+          state: { routeMeta: {}, answers, secondsLeft },
+        })
+        .catch(() => {});
+    }, 800);
+    return () => clearTimeout(t);
+  }, [hydrated, submitted, answers, secondsLeft, questions.length]);
 
   useEffect(() => {
     if (submitted || !questions.length) return;
@@ -39,6 +65,7 @@ export default function TengSprintSimulator({ onBack, onAttemptSaved }: Props) {
 
   async function handleSubmit() {
     setSubmitted(true);
+    await clientApi.deleteCheckpoint('teng_sprint').catch(() => {});
     await clientApi.submitTengAttempt(rawScore, questions.length || 30);
     onAttemptSaved();
   }

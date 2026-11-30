@@ -164,6 +164,14 @@ export function initDatabase(): void {
       due_at TEXT NOT NULL DEFAULT (datetime('now')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS session_checkpoints (
+      session_key TEXT PRIMARY KEY,
+      module_kind TEXT NOT NULL,
+      label TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Initialize default settings if missing
@@ -673,3 +681,69 @@ export function getDashboardAndTelemetry() {
     recentEvaluations,
   };
 }
+
+export interface SessionCheckpointMeta {
+  sessionKey: string;
+  moduleKind: 'lr' | 'writing' | 'speaking' | 'teng';
+  label: string;
+  routeMeta: Record<string, unknown>;
+  updatedAt: string;
+}
+
+export function upsertSessionCheckpoint(params: {
+  sessionKey: string;
+  moduleKind: 'lr' | 'writing' | 'speaking' | 'teng';
+  label: string;
+  state: Record<string, unknown>;
+}): void {
+  db.prepare(`
+    INSERT INTO session_checkpoints (session_key, module_kind, label, state_json, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(session_key) DO UPDATE SET
+      module_kind = excluded.module_kind,
+      label = excluded.label,
+      state_json = excluded.state_json,
+      updated_at = datetime('now')
+  `).run(params.sessionKey, params.moduleKind, params.label, JSON.stringify(params.state));
+}
+
+export function getSessionCheckpoint(sessionKey: string): {
+  sessionKey: string;
+  moduleKind: string;
+  label: string;
+  state: Record<string, unknown>;
+  updatedAt: string;
+} | null {
+  const row = db
+    .prepare('SELECT * FROM session_checkpoints WHERE session_key = ?')
+    .get(sessionKey) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    sessionKey: String(row.session_key),
+    moduleKind: String(row.module_kind),
+    label: String(row.label),
+    state: JSON.parse(String(row.state_json || '{}')),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function listActiveCheckpoints(): SessionCheckpointMeta[] {
+  const rows = db
+    .prepare('SELECT * FROM session_checkpoints ORDER BY datetime(updated_at) DESC')
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((r) => {
+    const parsed = JSON.parse(String(r.state_json || '{}'));
+    return {
+      sessionKey: String(r.session_key),
+      moduleKind: r.module_kind as SessionCheckpointMeta['moduleKind'],
+      label: String(r.label),
+      routeMeta: (parsed.routeMeta as Record<string, unknown>) || {},
+      updatedAt: String(r.updated_at),
+    };
+  });
+}
+
+export function deleteSessionCheckpoint(sessionKey: string): void {
+  db.prepare('DELETE FROM session_checkpoints WHERE session_key = ?').run(sessionKey);
+}
+
