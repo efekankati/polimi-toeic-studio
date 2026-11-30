@@ -391,8 +391,16 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
       .get(key) as Record<string, unknown> | undefined;
 
     const isTeng = key.startsWith('TENG');
+    const isComplete = key.startsWith('FULL_COMPLETE');
+    const isSw = key.startsWith('SPK_') || key.startsWith('WRT_');
     const bestScore = isTeng ? Number(r.best_raw || 0) : Number(r.best_scaled || 0);
-    const maxScore = isTeng ? Number(r.max_raw || 30) : Number(r.max_scaled || 990);
+    const maxScore = isTeng
+      ? Number(r.max_raw || 30)
+      : isComplete
+      ? Number(r.max_scaled || 1390)
+      : isSw
+      ? 200
+      : Number(r.max_scaled || 990);
     const lastScore = isTeng
       ? Number(latest?.raw_score ?? 0)
       : Number(latest?.scaled_score ?? 0);
@@ -406,7 +414,13 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
       lastTakenAt: String(r.last_taken_at || ''),
       listeningScaled: latest?.listening_scaled != null ? Number(latest.listening_scaled) : null,
       readingScaled: latest?.reading_scaled != null ? Number(latest.reading_scaled) : null,
-      passed: isTeng ? bestScore >= 24 : bestScore >= 785,
+      passed: isTeng
+        ? bestScore >= 24
+        : isComplete
+        ? bestScore >= 1095
+        : isSw
+        ? bestScore >= 150
+        : bestScore >= 785,
     };
   }
   return summaries;
