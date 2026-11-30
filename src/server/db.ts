@@ -17,6 +17,9 @@ import {
   SEED_WRITING_TASKS,
   SEED_TENG_QUESTIONS,
 } from './seedBank';
+import { getSpeakingTasksForTest } from './banks/speakingPacks';
+import { getWritingTasksForTest } from './banks/writingPacks';
+import { getTengQuestionsForTest } from './banks/tengPacks';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const STORAGE_DIR = path.resolve(__dirname, '..', '..', 'storage');
@@ -305,10 +308,14 @@ export function saveGeneratedLrGroup(group: LRStimulusGroup): void {
   ).run(group.id, group.part, group.section, group.packId, JSON.stringify(group));
 }
 
-export function listSpeakingTasks(): SpeakingTaskSpec[] {
+export function listSpeakingTasks(testNumber?: number): SpeakingTaskSpec[] {
+  if (testNumber && testNumber > 1) {
+    return getSpeakingTasksForTest(testNumber);
+  }
   const rows = db
     .prepare('SELECT payload_json FROM speaking_tasks ORDER BY question_number ASC, created_at DESC')
     .all() as Array<{ payload_json: string }>;
+  if (!rows.length) return getSpeakingTasksForTest(1);
   return rows.map((r) => JSON.parse(r.payload_json) as SpeakingTaskSpec);
 }
 
@@ -318,10 +325,14 @@ export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
   ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
 }
 
-export function listWritingTasks(): WritingTaskSpec[] {
+export function listWritingTasks(testNumber?: number): WritingTaskSpec[] {
+  if (testNumber && testNumber > 1) {
+    return getWritingTasksForTest(testNumber);
+  }
   const rows = db
     .prepare('SELECT payload_json FROM writing_tasks ORDER BY question_number ASC, created_at DESC')
     .all() as Array<{ payload_json: string }>;
+  if (!rows.length) return getWritingTasksForTest(1);
   return rows.map((r) => JSON.parse(r.payload_json) as WritingTaskSpec);
 }
 
@@ -331,11 +342,79 @@ export function saveGeneratedWritingTask(task: WritingTaskSpec): void {
   ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
 }
 
-export function listTengQuestions(): TengQuestion[] {
+export function listTengQuestions(testNumber?: number): TengQuestion[] {
+  if (testNumber && testNumber > 1) {
+    return getTengQuestionsForTest(testNumber);
+  }
   const rows = db
     .prepare('SELECT payload_json FROM teng_questions ORDER BY question_number ASC')
     .all() as Array<{ payload_json: string }>;
+  if (!rows.length) return getTengQuestionsForTest(1);
   return rows.map((r) => JSON.parse(r.payload_json) as TengQuestion);
+}
+
+export interface TestAttemptSummary {
+  partKey: string;
+  attemptsCount: number;
+  bestScore: number;
+  maxScore: number;
+  lastScore: number;
+  lastTakenAt: string;
+  listeningScaled?: number | null;
+  readingScaled?: number | null;
+  passed?: boolean;
+}
+
+export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
+  const rows = db
+    .prepare(`
+      SELECT
+        part_key,
+        COUNT(*) AS attempts_count,
+        MAX(scaled_score) AS best_scaled,
+        MAX(raw_score) AS best_raw,
+        MAX(max_scaled_score) AS max_scaled,
+        MAX(max_raw_score) AS max_raw,
+        MAX(created_at) AS last_taken_at
+      FROM exam_attempts
+      GROUP BY part_key
+    `)
+    .all() as Array<Record<string, unknown>>;
+
+  const summaries: Record<string, TestAttemptSummary> = {};
+  for (const r of rows) {
+    const key = String(r.part_key);
+    const latest = db
+      .prepare(
+        'SELECT scaled_score, raw_score, listening_scaled, reading_scaled FROM exam_attempts WHERE part_key = ? ORDER BY created_at DESC LIMIT 1'
+      )
+      .get(key) as Record<string, unknown> | undefined;
+
+    const isTeng = key.startsWith('TENG');
+    const bestScore = isTeng ? Number(r.best_raw || 0) : Number(r.best_scaled || 0);
+    const maxScore = isTeng ? Number(r.max_raw || 30) : Number(r.max_scaled || 990);
+    const lastScore = isTeng
+      ? Number(latest?.raw_score ?? 0)
+      : Number(latest?.scaled_score ?? 0);
+
+    summaries[key] = {
+      partKey: key,
+      attemptsCount: Number(r.attempts_count || 0),
+      bestScore,
+      maxScore,
+      lastScore,
+      lastTakenAt: String(r.last_taken_at || ''),
+      listeningScaled: latest?.listening_scaled != null ? Number(latest.listening_scaled) : null,
+      readingScaled: latest?.reading_scaled != null ? Number(latest.reading_scaled) : null,
+      passed: isTeng ? bestScore >= 24 : bestScore >= 785,
+    };
+  }
+  return summaries;
+}
+
+export function getTestSummary(partKey: string): TestAttemptSummary | null {
+  const summaries = getTestAttemptSummaries();
+  return summaries[partKey] || null;
 }
 
 export function recordPartAccuracy(bucketKey: string, score: number, maxScore: number): void {

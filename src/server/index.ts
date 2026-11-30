@@ -27,7 +27,10 @@ import {
   getSessionCheckpoint,
   listActiveCheckpoints,
   deleteSessionCheckpoint,
+  getTestAttemptSummaries,
+  getTestSummary,
 } from './db';
+import { assembleLrTest, type AssembleLrOptions } from './banks/lrPacks';
 import { ensureLocalHttpsCerts, getLanIps } from './certs';
 import { calculateScaledSectionLr } from '../shared/etsScoring';
 import {
@@ -89,6 +92,7 @@ app.get('/api/bootstrap', (_req, res) => {
         dueCount: srsCards.filter((c) => c.isDue).length,
       },
       activeCheckpoints: listActiveCheckpoints(),
+      testSummaries: getTestAttemptSummaries(),
       network: {
         lanIps: getLanIps(),
         apiPort: PORT,
@@ -136,111 +140,74 @@ app.post('/api/settings/test-key', async (req, res) => {
   }
 });
 
-// Content Bank Endpoints (Supports Part Drills, Mini-Tests, Custom Mixes, and Full 200Q Mock)
+// Past Attempts Summary Endpoint (Queried by TestBriefingCard & 10-Test Pickers)
+app.get('/api/attempts/summary', (req, res) => {
+  const partKey = req.query.partKey ? String(req.query.partKey) : '';
+  if (!partKey) {
+    return res.json({ summaries: getTestAttemptSummaries() });
+  }
+  const summary = getTestSummary(partKey);
+  res.json({ summary });
+});
+
+// Content Bank Endpoints (Supports 10 Distinct Tests per Category, Part Drills, and Custom Slices)
 app.get('/api/bank/lr', (req, res) => {
   const part = req.query.part ? Number(req.query.part) : undefined;
-  const preset = req.query.preset ? String(req.query.preset) : undefined;
+  const preset = req.query.preset as AssembleLrOptions['preset'] | undefined;
   const partsCsv = req.query.parts ? String(req.query.parts) : undefined;
   const targetCount = req.query.count ? Number(req.query.count) : undefined;
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  const fullMock = req.query.fullMock === '1' || preset === 'full200';
 
-  const assembleByBlueprint = (blueprint: Record<number, number>, tag: string) => {
-    const baseGroups = listLrGroups();
-    const assembled: ReturnType<typeof listLrGroups> = [];
-    let qGlobal = 1;
-
-    for (const p of [1, 2, 3, 4, 5, 6, 7] as const) {
-      const needed = blueprint[p] || 0;
-      if (needed <= 0) continue;
-      const pool = baseGroups.filter((g) => g.part === p);
-      if (!pool.length) continue;
-      let collected = 0;
-      let cycle = 0;
-      while (collected < needed) {
-        const template = pool[cycle % pool.length];
-        cycle++;
-        const remaining = needed - collected;
-        const slicedQs = template.questions.slice(0, remaining).map((q) => {
-          const num = qGlobal++;
-          return {
-            ...q,
-            id: `${q.id}-${tag}-${num}`,
-            questionNumber: num,
-          };
-        });
-        assembled.push({
-          ...template,
-          id: `${template.id}-${tag}-${cycle}`,
-          questions: slicedQs,
-        });
-        collected += slicedQs.length;
-      }
-    }
-    return assembled;
-  };
-
-  let groups = listLrGroups(part);
-
-  if (req.query.fullMock === '1' || preset === 'full200') {
-    groups = assembleByBlueprint(
-      { 1: 6, 2: 25, 3: 39, 4: 30, 5: 30, 6: 16, 7: 54 },
-      'mock200'
-    );
-  } else if (preset === 'mini25') {
-    // 15-Minute Balanced 4-Part / 7-Part Quick Mini-Test (25 Q)
-    groups = assembleByBlueprint(
-      { 1: 2, 2: 5, 3: 3, 4: 3, 5: 5, 6: 4, 7: 3 },
-      'mini25'
-    );
-  } else if (preset === 'mini50') {
-    // 30-Minute Quarter/Half Diagnostic Mini-Test (50 Q)
-    groups = assembleByBlueprint(
-      { 1: 3, 2: 8, 3: 9, 4: 6, 5: 10, 6: 4, 7: 10 },
-      'mini50'
-    );
-  } else if (preset === 'listening_mini') {
-    groups = assembleByBlueprint(
-      { 1: 3, 2: 7, 3: 9, 4: 6, 5: 0, 6: 0, 7: 0 },
-      'lmini25'
-    );
-  } else if (preset === 'reading_mini') {
-    groups = assembleByBlueprint(
-      { 1: 0, 2: 0, 3: 0, 4: 0, 5: 10, 6: 4, 7: 11 },
-      'rmini25'
-    );
-  } else if (partsCsv) {
-    const selectedParts = partsCsv
+  let selectedParts: number[] | undefined;
+  if (partsCsv) {
+    selectedParts = partsCsv
       .split(',')
       .map((s) => Number(s.trim()))
       .filter((n) => n >= 1 && n <= 7);
-    const total = Math.max(5, Math.min(100, targetCount || 20));
-    const perPart = Math.max(1, Math.floor(total / Math.max(1, selectedParts.length)));
-    const bp: Record<number, number> = {};
-    selectedParts.forEach((p, idx) => {
-      bp[p] = idx === selectedParts.length - 1 ? total - perPart * idx : perPart;
-    });
-    groups = assembleByBlueprint(bp, 'custom');
   }
 
-  res.json({ groups });
+  const basePool = listLrGroups();
+  const groups = assembleLrTest(basePool, {
+    testNumber,
+    preset,
+    fullMock,
+    part,
+    parts: selectedParts,
+    count: targetCount,
+  });
+
+  res.json({ groups, testNumber });
 });
 
-app.get('/api/bank/speaking', (_req, res) => {
-  res.json({ tasks: listSpeakingTasks() });
+app.get('/api/bank/speaking', (req, res) => {
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  res.json({ tasks: listSpeakingTasks(testNumber), testNumber });
 });
 
-app.get('/api/bank/writing', (_req, res) => {
-  res.json({ tasks: listWritingTasks() });
+app.get('/api/bank/writing', (req, res) => {
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  res.json({ tasks: listWritingTasks(testNumber), testNumber });
 });
 
-app.get('/api/bank/teng', (_req, res) => {
-  res.json({ questions: listTengQuestions() });
+app.get('/api/bank/teng', (req, res) => {
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  res.json({ questions: listTengQuestions(testNumber), testNumber });
 });
 
 // Grade & Record L&R Drill or Full 2-Hour Mock (Non-linear ETS 10-990 Scaling + Auto-SRS Mistakes)
 app.post('/api/lr/submit', (req, res) => {
   try {
-    const { mode = 'drill', answers = {}, questions = [] } = req.body as {
-      mode: 'drill' | 'mock';
+    const {
+      mode = 'drill',
+      testNumber = 1,
+      preset,
+      answers = {},
+      questions = [],
+    } = req.body as {
+      mode: 'drill' | 'mini' | 'mock';
+      testNumber?: number;
+      preset?: string;
       answers: Record<string, number>;
       questions: Array<{
         id: string;
@@ -303,11 +270,19 @@ app.post('/api/lr/submit', (req, res) => {
         ? listeningScaled + readingScaled
         : (listeningScaled ?? readingScaled ?? 10) * 2;
 
+    const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+    const partKey =
+      mode === 'mock'
+        ? `LR_MOCK_TEST_${tNum}`
+        : mode === 'mini' || preset === 'mini25' || preset === 'mini50'
+        ? `LR_MINI_TEST_${tNum}`
+        : `LR_DRILL_${questions.length}`;
+
     const attemptId = crypto.randomUUID();
     recordExamAttempt({
       id: attemptId,
       examType: mode === 'mock' ? 'lr_mock' : 'lr_drill',
-      partKey: mode === 'mock' ? 'LR_FULL' : `LR_DRILL_${questions.length}`,
+      partKey,
       rawScore: lCorrect + rCorrect,
       maxRawScore: questions.length,
       scaledScore: totalScaled,
@@ -319,6 +294,7 @@ app.post('/api/lr/submit', (req, res) => {
     res.json({
       ok: true,
       attemptId,
+      partKey,
       listeningCorrect: lCorrect,
       listeningTotal: lTotal,
       listeningScaled,
@@ -334,18 +310,54 @@ app.post('/api/lr/submit', (req, res) => {
 
 // Submit Polimi TENG Sprint (30 Q / 15 min, Pass >= 24/30)
 app.post('/api/teng/submit', (req, res) => {
-  const { rawCorrect = 0, total = 30 } = req.body || {};
+  const { rawCorrect = 0, total = 30, testNumber = 1 } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = `TENG_TEST_${tNum}`;
   recordPartAccuracy('TENG', Number(rawCorrect), Number(total));
   recordExamAttempt({
     id: crypto.randomUUID(),
     examType: 'teng',
-    partKey: 'TENG_SPRINT',
+    partKey,
     rawScore: Number(rawCorrect),
     maxRawScore: Number(total),
     scaledScore: Number(rawCorrect),
     maxScaledScore: Number(total),
   });
-  res.json({ ok: true, passedOfa: Number(rawCorrect) >= 24 });
+  res.json({ ok: true, partKey, passedOfa: Number(rawCorrect) >= 24 });
+});
+
+// Submit Speaking Exam Mock or Mini (Composite 0-200 Scaled)
+app.post('/api/speaking/submit', (req, res) => {
+  const { mode = 'mock', testNumber = 1, scaledScore = 0, rawScore = 0, maxRawScore = 33 } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = mode === 'mock' ? `SPK_MOCK_TEST_${tNum}` : `SPK_MINI_TEST_${tNum}`;
+  recordExamAttempt({
+    id: crypto.randomUUID(),
+    examType: 'speaking',
+    partKey,
+    rawScore: Number(rawScore),
+    maxRawScore: Number(maxRawScore),
+    scaledScore: Number(scaledScore),
+    maxScaledScore: 200,
+  });
+  res.json({ ok: true, partKey });
+});
+
+// Submit Writing Exam Mock or Mini (Composite 0-200 Scaled)
+app.post('/api/writing/submit', (req, res) => {
+  const { mode = 'mock', testNumber = 1, scaledScore = 0, rawScore = 0, maxRawScore = 28 } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = mode === 'mock' ? `WRT_MOCK_TEST_${tNum}` : `WRT_MINI_TEST_${tNum}`;
+  recordExamAttempt({
+    id: crypto.randomUUID(),
+    examType: 'writing',
+    partKey,
+    rawScore: Number(rawScore),
+    maxRawScore: Number(maxRawScore),
+    scaledScore: Number(scaledScore),
+    maxScaledScore: 200,
+  });
+  res.json({ ok: true, partKey });
 });
 
 // 4-Stage Multi-Agent Speaking Evaluation Endpoint

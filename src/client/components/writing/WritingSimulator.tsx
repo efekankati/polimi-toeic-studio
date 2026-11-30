@@ -13,16 +13,19 @@ import type {
   WritingTaskSpec,
   MultiAgentEvaluation,
 } from '../../../shared/types';
-import { clientApi } from '../../utils/api';
 import { runWritingStage0Preflight } from '../../../lib/agents/stage0Preflight';
 import {
   getWritingTaskWeight,
   rubricToScaled200,
 } from '../../../shared/etsScoring';
+import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
+import TestBriefingCard from '../common/TestBriefingCard';
 
 interface Props {
   mode: 'practice' | 'mini' | 'mock';
+  testNumber?: number;
+  skipBriefing?: boolean;
   initialQuestionNumber?: number;
   settings: AppSettings;
   onBack: () => void;
@@ -31,6 +34,8 @@ interface Props {
 
 export default function WritingSimulator({
   mode,
+  testNumber = 1,
+  skipBriefing = false,
   initialQuestionNumber = 1,
   settings,
   onBack,
@@ -48,23 +53,46 @@ export default function WritingSimulator({
   const [evaluations, setEvaluations] = useState<Record<string, MultiAgentEvaluation>>({});
   const [errorMsg, setErrorMsg] = useState('');
   const [hydrated, setHydrated] = useState(false);
+  const [inBriefing, setInBriefing] = useState(mode !== 'practice' && !skipBriefing);
+  const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [activeCheckpointData, setActiveCheckpointData] = useState<{
+    label: string;
+    updatedAt: string;
+  } | null>(null);
 
   const sessionKey =
-    mode === 'mock' ? 'writing_mock' : mode === 'mini' ? 'writing_mini' : 'writing_practice';
+    mode === 'mock'
+      ? `writing_mock_t${testNumber}`
+      : mode === 'mini'
+      ? `writing_mini_t${testNumber}`
+      : 'writing_practice';
+  const partKey = mode === 'mock' ? `WRT_MOCK_TEST_${testNumber}` : `WRT_MINI_TEST_${testNumber}`;
 
   useEffect(() => {
     Promise.all([
-      clientApi.getWritingBank(),
+      clientApi.getWritingBank(testNumber),
       clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
-    ]).then(([res, cpRes]) => {
+      mode !== 'practice'
+        ? clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null }))
+        : Promise.resolve({ summary: null }),
+    ]).then(([res, cpRes, sumRes]) => {
       const rawList = res.tasks || [];
       const list =
         mode === 'mini'
           ? rawList.filter((t) => [1, 6, 8].includes(t.questionNumber))
           : rawList;
       setTasks(list);
+      if (sumRes.summary) {
+        setPastSummary(sumRes.summary);
+      }
 
       const saved = cpRes.checkpoint?.state;
+      if (cpRes.checkpoint) {
+        setActiveCheckpointData({
+          label: cpRes.checkpoint.label || 'In-Progress Writing Session',
+          updatedAt: cpRes.checkpoint.updatedAt || '',
+        });
+      }
       if (saved && saved.drafts && Object.keys(saved.drafts as object).length > 0) {
         setDrafts((saved.drafts as Record<string, string>) || {});
         setLockedTasks((saved.lockedTasks as Record<string, boolean>) || {});
@@ -86,7 +114,7 @@ export default function WritingSimulator({
       }
       setHydrated(true);
     });
-  }, [initialQuestionNumber, sessionKey]);
+  }, [initialQuestionNumber, sessionKey, mode, testNumber, partKey]);
 
   const activeTask = tasks[taskIdx];
 
@@ -106,12 +134,12 @@ export default function WritingSimulator({
   }
 
   useEffect(() => {
-    if (!activeTask || lockedTasks[activeTask.id]) return;
+    if (inBriefing || !activeTask || lockedTasks[activeTask.id]) return;
     const t = setInterval(() => {
       setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
     }, 1000);
     return () => clearInterval(t);
-  }, [activeTask, lockedTasks]);
+  }, [inBriefing, activeTask, lockedTasks]);
 
   const currentText = activeTask ? drafts[activeTask.id] || '' : '';
 
@@ -187,6 +215,57 @@ export default function WritingSimulator({
 
   if (!activeTask) {
     return <div className="py-16 text-center text-slate-500">Loading Writing Studio...</div>;
+  }
+
+  // Pre-Test Briefing / Starter Page
+  if (inBriefing && mode !== 'practice') {
+    const isMock = mode === 'mock';
+    return (
+      <TestBriefingCard
+        title={
+          isMock
+            ? `TOEIC Writing Mock Exam • Test ${testNumber}`
+            : `Writing Express Mini-Test • Test ${testNumber}`
+        }
+        categoryLabel={
+          isMock
+            ? 'Official 8-Task ETS Writing Simulation'
+            : 'Express 3-Task Writing Mini-Test'
+        }
+        testNumber={testNumber}
+        partKey={partKey}
+        durationMinutes={isMock ? 60 : 25}
+        questionCount={isMock ? 8 : 3}
+        benchmarkTarget={{
+          label: 'Polimi S&W Target',
+          scoreRequirement: '150 / 200',
+        }}
+        partsOverview={
+          isMock
+            ? [
+                { name: 'Q1–Q5 Picture Sentences', detail: '8m shared pool • 2 target words each' },
+                { name: 'Q6–Q7 Email Responses', detail: '10m each • 3 directives each' },
+                { name: 'Q8 Opinion Essay', detail: '30m • ≥300 words (0–5 rubric)' },
+              ]
+            : [
+                { name: '3 Core Writing Tasks', detail: '1 Picture Sentence + 1 Email + 1 Essay' },
+                { name: 'Composite ETS Scaling', detail: '0–200 Scaled Score' },
+              ]
+        }
+        instructions={[
+          'Q1–Q5 share a common 8-minute pool — you can move freely between them.',
+          'Emails (Q6–Q7) require 10 minutes each and must address all 3 required directives.',
+          'The essay (Q8) gives 30 minutes; aim for at least 300 well-developed words.',
+        ]}
+        summary={pastSummary}
+        activeCheckpoint={activeCheckpointData}
+        onStart={() => setInBriefing(false)}
+        onResumeCheckpoint={() => {
+          setInBriefing(false);
+        }}
+        onBack={onBack}
+      />
+    );
   }
 
   const mins = Math.floor(secondsLeft / 60);
