@@ -53,7 +53,7 @@ export default function WritingSimulator({
   const [evaluations, setEvaluations] = useState<Record<string, MultiAgentEvaluation>>({});
   const [errorMsg, setErrorMsg] = useState('');
   const [hydrated, setHydrated] = useState(false);
-  const [inBriefing, setInBriefing] = useState(mode !== 'practice' && !skipBriefing);
+  const [inBriefing, setInBriefing] = useState(!skipBriefing);
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
   const [activeCheckpointData, setActiveCheckpointData] = useState<{
     label: string;
@@ -217,31 +217,36 @@ export default function WritingSimulator({
     return <div className="py-16 text-center text-slate-500">Loading Writing Studio...</div>;
   }
 
-  // Pre-Test Briefing / Starter Page
-  if (inBriefing && mode !== 'practice') {
+  // Pre-Test Briefing / Starter Page (Timer never starts until user clicks Start Test)
+  if (inBriefing) {
     const isMock = mode === 'mock';
+    const isPractice = mode === 'practice';
     return (
       <TestBriefingCard
         title={
-          isMock
+          isPractice
+            ? `Writing Studio • Starting at Q${activeTask.questionNumber}`
+            : isMock
             ? `TOEIC Writing Mock Exam • Test ${testNumber}`
             : `Writing Express Mini-Test • Test ${testNumber}`
         }
         categoryLabel={
-          isMock
+          isPractice
+            ? 'Guided Writing Practice Studio'
+            : isMock
             ? 'Official 8-Task ETS Writing Simulation'
             : 'Express 3-Task Writing Mini-Test'
         }
         testNumber={testNumber}
         partKey={partKey}
-        durationMinutes={isMock ? 60 : 25}
-        questionCount={isMock ? 8 : 3}
+        durationMinutes={isPractice ? activeTask.allocatedMinutes : isMock ? 60 : 25}
+        questionCount={tasks.length}
         benchmarkTarget={{
           label: 'Polimi S&W Target',
           scoreRequirement: '150 / 200',
         }}
         partsOverview={
-          isMock
+          isMock || isPractice
             ? [
                 { name: 'Q1–Q5 Picture Sentences', detail: '8m shared pool • 2 target words each' },
                 { name: 'Q6–Q7 Email Responses', detail: '10m each • 3 directives each' },
@@ -352,7 +357,7 @@ export default function WritingSimulator({
                     : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {t.questionNumber}
+                {idx + 1}
               </button>
             ))}
           </div>
@@ -525,6 +530,29 @@ export default function WritingSimulator({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Bottom Previous / Next Task Navigation */}
+      <div className="flex items-center justify-between gap-3 pt-1">
+        <button
+          type="button"
+          disabled={taskIdx === 0}
+          onClick={() => switchTask(Math.max(0, taskIdx - 1))}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          ← Previous Task
+        </button>
+        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          Task {taskIdx + 1} of {tasks.length}
+        </span>
+        <button
+          type="button"
+          disabled={taskIdx + 1 >= tasks.length}
+          onClick={() => switchTask(Math.min(tasks.length - 1, taskIdx + 1))}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          Next Task →
+        </button>
       </div>
 
       {currentEval && (

@@ -71,7 +71,7 @@ export default function SpeakingSimulator({
   const [sessionEvals, setSessionEvals] = useState<Record<string, MultiAgentEvaluation>>({});
   const [showRefAnswer, setShowRefAnswer] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [inBriefing, setInBriefing] = useState(mode !== 'practice' && !skipBriefing);
+  const [inBriefing, setInBriefing] = useState(!skipBriefing);
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
   const [activeCheckpointData, setActiveCheckpointData] = useState<{
     label: string;
@@ -246,24 +246,29 @@ export default function SpeakingSimulator({
   }
 
   // Pre-Test Briefing / Starter Page
-  if (inBriefing && mode !== 'practice') {
+  if (inBriefing) {
     const isMock = mode === 'mock';
+    const isPractice = mode === 'practice';
     return (
       <TestBriefingCard
         title={
-          isMock
+          isPractice
+            ? `Speaking Studio • Starting at Q${activeTask.questionNumber}`
+            : isMock
             ? `TOEIC Speaking Mock Exam • Test ${testNumber}`
             : `Speaking Express Mini-Test • Test ${testNumber}`
         }
         categoryLabel={
-          isMock
+          isPractice
+            ? 'Guided Speaking Practice Studio'
+            : isMock
             ? 'Official 11-Task ETS Speaking Simulation'
             : 'Express 5-Task Speaking Mini-Test'
         }
         testNumber={testNumber}
         partKey={partKey}
-        durationMinutes={isMock ? 20 : 8}
-        questionCount={isMock ? 11 : 5}
+        durationMinutes={isPractice ? 5 : isMock ? 20 : 8}
+        questionCount={tasks.length}
         benchmarkTarget={{
           label: 'Polimi S&W Target',
           scoreRequirement: '160 / 200',
@@ -395,7 +400,7 @@ export default function SpeakingSimulator({
                   : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300'
               }`}
             >
-              {t.questionNumber}
+              {idx + 1}
             </button>
           ))}
         </div>
@@ -646,6 +651,49 @@ export default function SpeakingSimulator({
             <span>{errorMsg}</span>
           </div>
         )}
+      </div>
+
+      {/* Bottom Previous / Next Task Navigation */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          disabled={taskIdx === 0}
+          onClick={() => {
+            stopAllTimers();
+            stopAllSpeech();
+            recorderRef.current?.cancel();
+            setTaskIdx((i) => Math.max(0, i - 1));
+            setPhase('idle');
+            setRecording(null);
+            setEvaluation(null);
+            setShowRefAnswer(false);
+            setErrorMsg('');
+          }}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          ← Previous Task
+        </button>
+        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          Task {taskIdx + 1} of {tasks.length}
+        </span>
+        <button
+          type="button"
+          disabled={taskIdx + 1 >= tasks.length}
+          onClick={() => {
+            stopAllTimers();
+            stopAllSpeech();
+            recorderRef.current?.cancel();
+            setTaskIdx((i) => Math.min(tasks.length - 1, i + 1));
+            setPhase('idle');
+            setRecording(null);
+            setEvaluation(null);
+            setShowRefAnswer(false);
+            setErrorMsg('');
+          }}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          Next Task →
+        </button>
       </div>
 
       {/* Multi-Agent Result Sheet */}

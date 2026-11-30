@@ -58,13 +58,18 @@ export function assembleLrTest(
   } else if (options.part) {
     // Single part drill
     const pool = basePool.filter((g) => g.part === options.part);
+    let qSeq = 1;
     return pool.map((g, gIdx) => ({
       ...g,
       id: `${g.id}-${tag}-${gIdx + 1}`,
-      questions: g.questions.map((q, qIdx) => ({
-        ...q,
-        id: `${q.id}-${tag}-${qIdx + 1}`,
-      })),
+      questions: g.questions.map((q) => {
+        const num = qSeq++;
+        return {
+          ...q,
+          id: `${q.id}-${tag}-${num}`,
+          questionNumber: num,
+        };
+      }),
     }));
   } else {
     // Default 25-question mini-test
