@@ -23,6 +23,10 @@ import {
   listSrsMistakes,
   reviewSrsMistake,
   getDashboardAndTelemetry,
+  upsertSessionCheckpoint,
+  getSessionCheckpoint,
+  listActiveCheckpoints,
+  deleteSessionCheckpoint,
 } from './db';
 import { ensureLocalHttpsCerts, getLanIps } from './certs';
 import { calculateScaledSectionLr } from '../shared/etsScoring';
@@ -84,6 +88,7 @@ app.get('/api/bootstrap', (_req, res) => {
         total: srsCards.length,
         dueCount: srsCards.filter((c) => c.isDue).length,
       },
+      activeCheckpoints: listActiveCheckpoints(),
       network: {
         lanIps: getLanIps(),
         apiPort: PORT,
@@ -432,6 +437,32 @@ app.post('/api/srs/:id/review', (req, res) => {
   const rating = req.body?.rating || 'good';
   reviewSrsMistake(Number(req.params.id), rating);
   res.json({ ok: true, cards: listSrsMistakes() });
+});
+
+// Mid-Exam Auto-Save & Resume Checkpoints (SQLite synced across iPhone & Desktop)
+app.get('/api/checkpoints/:key', (req, res) => {
+  const cp = getSessionCheckpoint(req.params.key);
+  res.json({ checkpoint: cp });
+});
+
+app.put('/api/checkpoints/:key', (req, res) => {
+  try {
+    const { moduleKind = 'lr', label = 'In-Progress Session', state = {} } = req.body || {};
+    upsertSessionCheckpoint({
+      sessionKey: req.params.key,
+      moduleKind,
+      label: String(label),
+      state,
+    });
+    res.json({ ok: true });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/checkpoints/:key', (req, res) => {
+  deleteSessionCheckpoint(req.params.key);
+  res.json({ ok: true, activeCheckpoints: listActiveCheckpoints() });
 });
 
 // Serve built PWA static bundle in production mode

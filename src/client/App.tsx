@@ -32,8 +32,30 @@ type ActiveModule =
 
 export default function App() {
   const [data, setData] = useState<BootstrapResponse | null>(null);
-  const [tab, setTab] = useState<TabId>('home');
-  const [activeModule, setActiveModule] = useState<ActiveModule>(null);
+  const [tab, setTab] = useState<TabId>(() => {
+    const saved = localStorage.getItem('polimi_last_tab') as TabId | null;
+    return saved || 'home';
+  });
+  const [activeModule, setActiveModule] = useState<ActiveModule>(() => {
+    try {
+      const raw = localStorage.getItem('polimi_active_module');
+      return raw ? (JSON.parse(raw) as ActiveModule) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem('polimi_last_tab', tab);
+  }, [tab]);
+
+  useEffect(() => {
+    if (activeModule) {
+      localStorage.setItem('polimi_active_module', JSON.stringify(activeModule));
+    } else {
+      localStorage.removeItem('polimi_active_module');
+    }
+  }, [activeModule]);
 
   const loadBootstrap = useCallback(async () => {
     const res = await clientApi.getBootstrap();
@@ -187,7 +209,35 @@ export default function App() {
                 <HomeDashboard
                   settings={data.settings}
                   dashboard={data.dashboard}
+                  activeCheckpoints={data.activeCheckpoints || []}
                   srsDueCount={data.srsSummary.dueCount}
+                  onResumeCheckpoint={(cp) => {
+                    if (cp.moduleKind === 'lr') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: (cp.routeMeta?.mode as 'drill' | 'mock') || 'drill',
+                        part: cp.routeMeta?.part as LRPart | undefined,
+                      });
+                    } else if (cp.moduleKind === 'writing') {
+                      setActiveModule({
+                        kind: 'writing',
+                        mode: (cp.routeMeta?.mode as 'practice' | 'mock') || 'practice',
+                        qNum: (cp.routeMeta?.qNum as number) || 1,
+                      });
+                    } else if (cp.moduleKind === 'speaking') {
+                      setActiveModule({
+                        kind: 'speaking',
+                        mode: (cp.routeMeta?.mode as 'practice' | 'mock') || 'practice',
+                        qNum: (cp.routeMeta?.qNum as number) || 1,
+                      });
+                    } else {
+                      setActiveModule({ kind: 'teng' });
+                    }
+                  }}
+                  onDiscardCheckpoint={async (key) => {
+                    await clientApi.deleteCheckpoint(key);
+                    await loadBootstrap();
+                  }}
                   onLaunchLr={(mode, part) => setActiveModule({ kind: 'lr', mode, part })}
                   onLaunchSpeaking={(qNum) =>
                     setActiveModule({ kind: 'speaking', mode: 'practice', qNum })

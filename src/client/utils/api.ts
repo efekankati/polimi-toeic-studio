@@ -61,6 +61,13 @@ export interface BootstrapResponse {
     recentEvaluations: MultiAgentEvaluation[];
   };
   srsSummary: { total: number; dueCount: number };
+  activeCheckpoints: Array<{
+    sessionKey: string;
+    moduleKind: 'lr' | 'writing' | 'speaking' | 'teng';
+    label: string;
+    routeMeta: Record<string, unknown>;
+    updatedAt: string;
+  }>;
   network: { lanIps: string[]; apiPort: number; httpsPort: number; clientPort: number };
 }
 
@@ -159,4 +166,36 @@ export const clientApi = {
       method: 'POST',
       body: JSON.stringify({ rating }),
     }),
+
+  getCheckpoint: (key: string) =>
+    apiFetch<{
+      checkpoint: {
+        sessionKey: string;
+        moduleKind: string;
+        label: string;
+        state: Record<string, unknown>;
+        updatedAt: string;
+      } | null;
+    }>(`/api/checkpoints/${encodeURIComponent(key)}`),
+
+  saveCheckpoint: (
+    key: string,
+    payload: {
+      moduleKind: 'lr' | 'writing' | 'speaking' | 'teng';
+      label: string;
+      state: Record<string, unknown>;
+    },
+    keepalive = false
+  ) =>
+    apiFetch<{ ok: boolean }>(`/api/checkpoints/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      keepalive,
+    }),
+
+  deleteCheckpoint: (key: string) =>
+    apiFetch<{ ok: boolean; activeCheckpoints: BootstrapResponse['activeCheckpoints'] }>(
+      `/api/checkpoints/${encodeURIComponent(key)}`,
+      { method: 'DELETE' }
+    ),
 };

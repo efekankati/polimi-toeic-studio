@@ -60,16 +60,42 @@ export default function LrSimulator({
   const [ttsLoadingId, setTtsLoadingId] = useState<string | null>(null);
   const [customAudioUrls, setCustomAudioUrls] = useState<Record<string, string>>({});
   const [statusMsg, setStatusMsg] = useState('');
+  const [hydrated, setHydrated] = useState(false);
 
-  async function loadBank() {
+  const sessionKey =
+    initialMode === 'mock' ? 'lr_mock' : `lr_drill_p${initialPart || 'all'}`;
+
+  async function loadBank(ignoreCheckpoint = false) {
     setLoading(true);
     try {
+      if (!ignoreCheckpoint) {
+        const cpRes = await clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null }));
+        const saved = cpRes.checkpoint?.state;
+        if (saved && Array.isArray(saved.groups) && saved.groups.length > 0) {
+          setGroups(saved.groups as LRStimulusGroup[]);
+          setGroupIdx(Number(saved.groupIdx || 0));
+          setAnswers((saved.answers as Record<string, number>) || {});
+          setFlagged((saved.flagged as Record<string, boolean>) || {});
+          setPlayedOnce((saved.playedOnce as Record<string, boolean>) || {});
+          if (typeof saved.studyMode === 'boolean') setStudyMode(saved.studyMode);
+          if (typeof saved.secondsLeft === 'number') setSecondsLeft(saved.secondsLeft);
+          setStatusMsg('Resumed your saved session exactly where you left off.');
+          setHydrated(true);
+          return;
+        }
+      }
+
       const res = await clientApi.getLrBank(
         initialMode === 'mock' ? undefined : initialPart,
         initialMode === 'mock'
       );
       setGroups(res.groups || []);
       setGroupIdx(0);
+      setAnswers({});
+      setFlagged({});
+      setPlayedOnce({});
+      setSecondsLeft(initialMode === 'mock' ? 7200 : 1200);
+      setHydrated(true);
     } finally {
       setLoading(false);
     }
@@ -100,6 +126,48 @@ export default function LrSimulator({
     () => groups.flatMap((g) => g.questions),
     [groups]
   );
+
+  // Auto-save mid-exam checkpoint to SQLite (debounced + iOS Safari visibilitychange keepalive flush)
+  useEffect(() => {
+    if (!hydrated || submittedResult || !groups.length) return;
+    const answeredCount = Object.keys(answers).length;
+    if (answeredCount === 0 && groupIdx === 0) return;
+
+    const buildPayload = () => ({
+      moduleKind: 'lr' as const,
+      label:
+        initialMode === 'mock'
+          ? `Full 2-Hour L&R Mock (${answeredCount}/${allQuestions.length} answered • ${formatTimer(secondsLeft)} left)`
+          : `L&R Part ${initialPart || groups[0]?.part} Drill (${answeredCount}/${allQuestions.length} answered)`,
+      state: {
+        routeMeta: { mode: initialMode, part: initialPart },
+        groups,
+        groupIdx,
+        answers,
+        flagged,
+        playedOnce,
+        studyMode,
+        secondsLeft,
+      },
+    });
+
+    const t = setTimeout(() => {
+      clientApi.saveCheckpoint(sessionKey, buildPayload()).catch(() => {});
+    }, 900);
+
+    const handleHide = () => {
+      if (document.visibilityState === 'hidden') {
+        clientApi.saveCheckpoint(sessionKey, buildPayload(), true).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleHide);
+
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', handleHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, submittedResult, groups, groupIdx, answers, flagged, playedOnce, studyMode, secondsLeft]);
 
   const activeGroup = groups[groupIdx];
 
@@ -161,6 +229,7 @@ export default function LrSimulator({
 
   async function handleFinishTest() {
     stopAllSpeech();
+    await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
     const res = await clientApi.submitLrAttempt({
       mode: initialMode,
       answers,
@@ -169,6 +238,36 @@ export default function LrSimulator({
     setSubmittedResult(res);
     setStudyMode(true);
     onAttemptSaved();
+  }
+
+  async function handleExitWithSave() {
+    if (hydrated && !submittedResult && (Object.keys(answers).length > 0 || groupIdx > 0)) {
+      await clientApi
+        .saveCheckpoint(
+          sessionKey,
+          {
+            moduleKind: 'lr',
+            label:
+              initialMode === 'mock'
+                ? `Full 2-Hour L&R Mock (${Object.keys(answers).length}/${allQuestions.length} answered • ${formatTimer(secondsLeft)} left)`
+                : `L&R Part ${initialPart || activeGroup?.part} Drill (${Object.keys(answers).length}/${allQuestions.length} answered)`,
+            state: {
+              routeMeta: { mode: initialMode, part: initialPart },
+              groups,
+              groupIdx,
+              answers,
+              flagged,
+              playedOnce,
+              studyMode,
+              secondsLeft,
+            },
+          },
+          true
+        )
+        .catch(() => {});
+      onAttemptSaved();
+    }
+    onBack();
   }
 
   if (loading) {
@@ -193,8 +292,8 @@ export default function LrSimulator({
       {/* Top Exam Control Bar */}
       <div className="ios-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <button type="button" onClick={onBack} className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs">
-            <ArrowLeft className="w-4 h-4" /> Exit
+          <button type="button" onClick={handleExitWithSave} className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs">
+            <ArrowLeft className="w-4 h-4" /> Save &amp; Exit
           </button>
           <div>
             <div className="font-bold text-sm">

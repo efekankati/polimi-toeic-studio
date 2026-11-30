@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   ShieldAlert,
   BookOpen,
+  PlayCircle,
+  Trash2,
 } from 'lucide-react';
 import type { AppSettings, LRPart } from '../../../shared/types';
 import { resolvePolimiTargets } from '../../../shared/polimiPresets';
@@ -17,7 +19,10 @@ import type { BootstrapResponse } from '../../utils/api';
 interface Props {
   settings: AppSettings;
   dashboard: BootstrapResponse['dashboard'];
+  activeCheckpoints: BootstrapResponse['activeCheckpoints'];
   srsDueCount: number;
+  onResumeCheckpoint: (cp: BootstrapResponse['activeCheckpoints'][number]) => void;
+  onDiscardCheckpoint: (sessionKey: string) => void;
   onLaunchLr: (mode: 'drill' | 'mock', part?: LRPart) => void;
   onLaunchSpeaking: (qNum?: number) => void;
   onLaunchWriting: (qNum?: number) => void;
@@ -98,7 +103,10 @@ function FitnessRing({
 export default function HomeDashboard({
   settings,
   dashboard,
+  activeCheckpoints,
   srsDueCount,
+  onResumeCheckpoint,
+  onDiscardCheckpoint,
   onLaunchLr,
   onLaunchSpeaking,
   onLaunchWriting,
@@ -158,6 +166,48 @@ export default function HomeDashboard({
             </span>
           </div>
         </div>
+      )}
+
+      {/* CONTINUE IN-PROGRESS SESSIONS CARD (Synced via SQLite across iPhone & Desktop) */}
+      {activeCheckpoints?.length > 0 && (
+        <section className="ios-card p-5 border-[#007AFF]/30 bg-[#007AFF]/[0.05] space-y-3">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#007AFF] flex items-center gap-1.5">
+            <PlayCircle className="w-4 h-4" />
+            <span>Continue Where You Left Off</span>
+          </div>
+          <div className="space-y-2">
+            {activeCheckpoints.map((cp) => (
+              <div
+                key={cp.sessionKey}
+                className="p-3.5 rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/5 dark:border-white/10 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <div className="font-semibold text-sm">{cp.label}</div>
+                  <div className="text-[11px] text-slate-500">
+                    Auto-saved in SQLite • Ready to resume on any device
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onResumeCheckpoint(cp)}
+                    className="ios-btn-primary text-xs px-4 py-2 min-h-[36px]"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDiscardCheckpoint(cp.sessionKey)}
+                    className="p-2 rounded-lg text-slate-400 hover:text-[#FF3B30] transition"
+                    title="Discard saved checkpoint"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* APPLE FITNESS STYLE POLIMI GOAL RINGS */}
