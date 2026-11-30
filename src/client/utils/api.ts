@@ -199,6 +199,20 @@ export const clientApi = {
       body: JSON.stringify(payload),
     }),
 
+  submitCompleteAttempt: (payload: {
+    testNumber: number;
+    lrScore: number;
+    listeningScaled?: number | null;
+    readingScaled?: number | null;
+    speakingScore: number;
+    writingScore: number;
+    tengScore: number;
+  }) =>
+    apiFetch<{ ok: boolean; partKey: string; combinedScaled: number }>('/api/complete/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   evaluateSpeaking: (payload: {
     taskId: string;
     audioBase64: string;

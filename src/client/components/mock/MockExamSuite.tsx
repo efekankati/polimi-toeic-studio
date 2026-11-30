@@ -14,10 +14,11 @@ import {
 import type { TestAttemptSummary } from '../../utils/api';
 import type { LrLaunchConfig } from '../lr/LrSimulator';
 
-export type MockCategory = 'lr_mock' | 'lr_mini' | 'speaking' | 'writing' | 'teng';
+export type MockCategory = 'complete_full' | 'lr_mock' | 'lr_mini' | 'speaking' | 'writing' | 'teng';
 
 interface Props {
   testSummaries: Record<string, TestAttemptSummary>;
+  onLaunchComplete: (testNumber: number) => void;
   onLaunchLr: (config: LrLaunchConfig) => void;
   onLaunchSpeaking: (mode: 'mini' | 'mock', testNumber: number) => void;
   onLaunchWriting: (mode: 'mini' | 'mock', testNumber: number) => void;
@@ -26,12 +27,13 @@ interface Props {
 
 export default function MockExamSuite({
   testSummaries,
+  onLaunchComplete,
   onLaunchLr,
   onLaunchSpeaking,
   onLaunchWriting,
   onLaunchTeng,
 }: Props) {
-  const [category, setCategory] = useState<MockCategory>('lr_mock');
+  const [category, setCategory] = useState<MockCategory>('complete_full');
   const [speakingSubMode, setSpeakingSubMode] = useState<'mock' | 'mini'>('mock');
   const [writingSubMode, setWritingSubMode] = useState<'mock' | 'mini'>('mock');
   const [showCustomBuilder, setShowCustomBuilder] = useState(false);
@@ -42,6 +44,7 @@ export default function MockExamSuite({
   const [customMinutes, setCustomMinutes] = useState<number>(20);
 
   const categories: Array<{ id: MockCategory; label: string; icon: typeof Award; count: string }> = [
+    { id: 'complete_full', label: 'Full 4-Skills', icon: Award, count: '10 Tests • All' },
     { id: 'lr_mock', label: 'L&R Full Mock', icon: Headphones, count: '10 Tests • 2h' },
     { id: 'lr_mini', label: 'L&R Mini-Test', icon: Headphones, count: '10 Tests • 15m' },
     { id: 'speaking', label: 'Speaking', icon: Mic, count: '10 Tests' },
@@ -65,7 +68,7 @@ export default function MockExamSuite({
       </div>
 
       {/* iOS Segmented Category Control */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-2xl bg-[#767680]/12 dark:bg-[#2C2C2E]/60 text-xs font-semibold">
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 p-1 rounded-2xl bg-[#767680]/12 dark:bg-[#2C2C2E]/60 text-xs font-semibold">
         {categories.map((c) => {
           const Icon = c.icon;
           const active = category === c.id;
@@ -160,7 +163,13 @@ export default function MockExamSuite({
           let targetLabel = '';
           let onSelectTest = () => {};
 
-          if (category === 'lr_mock') {
+          if (category === 'complete_full') {
+            partKey = `FULL_COMPLETE_TEST_${testNum}`;
+            durationLabel = '~3.5 Hours (4 Sections)';
+            questionsLabel = '249 Items (L&R + Spk + Wrt + TENG)';
+            targetLabel = 'Complete 4-Skills + TENG Suite';
+            onSelectTest = () => onLaunchComplete(testNum);
+          } else if (category === 'lr_mock') {
             partKey = `LR_MOCK_TEST_${testNum}`;
             durationLabel = '120 Min (2 Hours)';
             questionsLabel = '200 Questions (Parts 1–7)';
@@ -233,7 +242,9 @@ export default function MockExamSuite({
                 </div>
 
                 <h3 className="font-bold text-base group-hover:text-[#007AFF] transition">
-                  {category === 'lr_mock'
+                  {category === 'complete_full'
+                    ? `Complete 4-Skills Exam — Test ${testNum}`
+                    : category === 'lr_mock'
                     ? `Full TOEIC Mock — Test ${testNum}`
                     : category === 'lr_mini'
                     ? `Express Mini-Test — Test ${testNum}`

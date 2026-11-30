@@ -372,6 +372,35 @@ app.post('/api/writing/submit', (req, res) => {
   res.json({ ok: true, partKey });
 });
 
+// Submit Complete 4-Skills Exam (L&R + Speaking + Writing + TENG)
+app.post('/api/complete/submit', (req, res) => {
+  const {
+    testNumber = 1,
+    lrScore = 0,
+    listeningScaled = null,
+    readingScaled = null,
+    speakingScore = 0,
+    writingScore = 0,
+    tengScore = 0,
+  } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = `FULL_COMPLETE_TEST_${tNum}`;
+  const combinedScaled = Number(lrScore) + Number(speakingScore) + Number(writingScore);
+  recordExamAttempt({
+    id: crypto.randomUUID(),
+    examType: 'complete_full',
+    partKey,
+    rawScore: Number(tengScore),
+    maxRawScore: 30,
+    scaledScore: combinedScaled,
+    maxScaledScore: 1390,
+    listeningScaled: listeningScaled !== null ? Number(listeningScaled) : null,
+    readingScaled: readingScaled !== null ? Number(readingScaled) : null,
+    metadata: { speakingScore, writingScore, tengScore, lrScore },
+  });
+  res.json({ ok: true, partKey, combinedScaled });
+});
+
 // 4-Stage Multi-Agent Speaking Evaluation Endpoint
 app.post('/api/evaluate/speaking', async (req, res) => {
   try {

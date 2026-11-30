@@ -19,6 +19,7 @@ import SpeakingSimulator from './components/speaking/SpeakingSimulator';
 import WritingSimulator from './components/writing/WritingSimulator';
 import TengSprintSimulator from './components/teng/TengSprintSimulator';
 import MockExamSuite from './components/mock/MockExamSuite';
+import CompleteExamSimulator from './components/mock/CompleteExamSimulator';
 import ReviewNotebook from './components/review/ReviewNotebook';
 import SettingsView from './components/settings/SettingsView';
 
@@ -41,7 +42,8 @@ type ActiveModule =
       testNumber?: number;
       skipBriefing?: boolean;
     }
-  | { kind: 'teng'; testNumber?: number; skipBriefing?: boolean };
+  | { kind: 'teng'; testNumber?: number; skipBriefing?: boolean }
+  | { kind: 'complete'; testNumber: number; skipBriefing?: boolean };
 
 export default function App() {
   const [data, setData] = useState<BootstrapResponse | null>(null);
@@ -225,6 +227,14 @@ export default function App() {
                     onBack={() => setActiveModule(null)}
                     onAttemptSaved={loadBootstrap}
                   />
+                ) : activeModule.kind === 'complete' ? (
+                  <CompleteExamSimulator
+                    testNumber={activeModule.testNumber}
+                    skipBriefing={activeModule.skipBriefing}
+                    settings={data.settings}
+                    onBack={() => setActiveModule(null)}
+                    onAttemptSaved={loadBootstrap}
+                  />
                 ) : (
                   <TengSprintSimulator
                     testNumber={activeModule.testNumber}
@@ -400,6 +410,9 @@ export default function App() {
               ) : tab === 'mock' ? (
                 <MockExamSuite
                   testSummaries={data.testSummaries || {}}
+                  onLaunchComplete={(testNumber) =>
+                    setActiveModule({ kind: 'complete', testNumber })
+                  }
                   onLaunchLr={(config) => setActiveModule({ kind: 'lr', ...config })}
                   onLaunchSpeaking={(mode, testNumber) =>
                     setActiveModule({ kind: 'speaking', mode, testNumber, qNum: 1 })
