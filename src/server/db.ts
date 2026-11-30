@@ -824,3 +824,44 @@ export function deleteSessionCheckpoint(sessionKey: string): void {
   db.prepare('DELETE FROM session_checkpoints WHERE session_key = ?').run(sessionKey);
 }
 
+
+
+
+// Full progress reset: wipes attempts, scores, SRS notebook, saved sessions, graded evaluations and recordings.
+// Keeps API key, model settings, TTS audio cache, and token/cost telemetry.
+export function resetAllProgress(): { backupPath: string } {
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupPath = path.join(STORAGE_DIR, `polimi_toeic.backup-${stamp}.db`);
+  fs.copyFileSync(DB_PATH, backupPath);
+
+  db.exec('BEGIN');
+  try {
+    db.exec(`
+      DELETE FROM exam_attempts;
+      DELETE FROM part_accuracy_stats;
+      DELETE FROM srs_mistakes;
+      DELETE FROM session_checkpoints;
+      DELETE FROM ai_eval_cache;
+    `);
+    db.prepare(
+      `INSERT INTO kv_settings (key, value_json) VALUES ('progressResetEpoch', ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`
+    ).run(JSON.stringify(Date.now()));
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (fs.existsSync(RECORDINGS_DIR)) {
+    for (const f of fs.readdirSync(RECORDINGS_DIR)) {
+      fs.rmSync(path.join(RECORDINGS_DIR, f), { force: true });
+    }
+  }
+  return { backupPath };
+}
+
+export function getProgressResetEpoch(): number {
+  return readRawSetting<number>('progressResetEpoch', 0);
+}

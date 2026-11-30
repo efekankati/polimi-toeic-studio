@@ -29,6 +29,8 @@ import {
   deleteSessionCheckpoint,
   getTestAttemptSummaries,
   getTestSummary,
+  resetAllProgress,
+  getProgressResetEpoch,
 } from './db';
 import { assembleLrTest, type AssembleLrOptions } from './banks/lrPacks';
 import { ensureLocalHttpsCerts, getLanIps } from './certs';
@@ -93,6 +95,7 @@ app.get('/api/bootstrap', (_req, res) => {
       },
       activeCheckpoints: listActiveCheckpoints(),
       testSummaries: getTestAttemptSummaries(),
+      progressResetEpoch: getProgressResetEpoch(),
       network: {
         lanIps: getLanIps(),
         apiPort: PORT,
@@ -137,6 +140,15 @@ app.post('/api/settings/test-key', async (req, res) => {
       ok: false,
       error: err instanceof Error ? err.message : 'API key verification failed.',
     });
+  }
+});
+
+// Fresh start: wipe all progress to Level 0 (DB is backed up first; Settings UI asks for confirmation)
+app.post('/api/progress/reset', (_req, res) => {
+  try {
+    res.json({ ok: true, ...resetAllProgress() });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
