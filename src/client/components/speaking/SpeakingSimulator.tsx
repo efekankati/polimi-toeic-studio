@@ -1,0 +1,492 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Mic,
+  Square,
+  Play,
+  Volume2,
+  ArrowLeft,
+  Sparkles,
+  Loader2,
+  AlertCircle,
+  SkipForward,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  SpeakingTaskSpec,
+  MultiAgentEvaluation,
+} from '../../../shared/types';
+import { clientApi } from '../../utils/api';
+import {
+  SafariAudioRecorder,
+  type RecordedAudioResult,
+  playExamBeep,
+  playPromptOrScript,
+  stopAllSpeech,
+  unlockSafariAudio,
+} from '../../utils/safariAudio';
+import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
+
+interface Props {
+  mode: 'practice' | 'mock';
+  initialQuestionNumber?: number;
+  settings: AppSettings;
+  onBack: () => void;
+  onAttemptSaved: () => void;
+}
+
+type SimPhase = 'idle' | 'reading_schedule' | 'playing_prompt' | 'prep' | 'recording' | 'recorded';
+
+export default function SpeakingSimulator({
+  mode,
+  initialQuestionNumber = 1,
+  settings,
+  onBack,
+  onAttemptSaved,
+}: Props) {
+  const [tasks, setTasks] = useState<SpeakingTaskSpec[]>([]);
+  const [taskIdx, setTaskIdx] = useState(0);
+  const [phase, setPhase] = useState<SimPhase>('idle');
+  const [countdown, setCountdown] = useState(0);
+  const [waveform, setWaveform] = useState<number[]>(new Array(24).fill(0.15));
+  const [recording, setRecording] = useState<RecordedAudioResult | null>(null);
+  const [previousRecordingUrl, setPreviousRecordingUrl] = useState<string | null>(null);
+
+  const [grading, setGrading] = useState(false);
+  const [evaluation, setEvaluation] = useState<MultiAgentEvaluation | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const recorderRef = useRef<SafariAudioRecorder | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    clientApi.getSpeakingBank().then((res) => {
+      const list = res.tasks || [];
+      setTasks(list);
+      const foundIdx = list.findIndex((t) => t.questionNumber === initialQuestionNumber);
+      if (foundIdx >= 0) setTaskIdx(foundIdx);
+    });
+    return () => {
+      stopAllTimers();
+      stopAllSpeech();
+      recorderRef.current?.cancel();
+    };
+  }, [initialQuestionNumber]);
+
+  const activeTask = tasks[taskIdx];
+
+  function stopAllTimers() {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }
+
+  function runCountdown(seconds: number, onDone: () => void) {
+    stopAllTimers();
+    setCountdown(seconds);
+    timerRef.current = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          stopAllTimers();
+          onDone();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  }
+
+  async function startAutomatedEtsSequence() {
+    if (!activeTask) return;
+    unlockSafariAudio();
+    setErrorMsg('');
+    setEvaluation(null);
+    if (recording?.objectUrl) {
+      setPreviousRecordingUrl(recording.objectUrl);
+    }
+    setRecording(null);
+
+    // Step 1: Optional 45s Schedule Reading Time before Q8
+    if (activeTask.infoReadSeconds && activeTask.questionNumber === 8) {
+      setPhase('reading_schedule');
+      await new Promise<void>((resolve) => {
+        runCountdown(activeTask.infoReadSeconds!, resolve);
+      });
+    }
+
+    // Step 2: Spoken Prompt Playback (Played TWICE on Q10 per official ETS rules!)
+    if (activeTask.audioPromptScript) {
+      setPhase('playing_prompt');
+      await playPromptOrScript({
+        script: activeTask.audioPromptScript,
+        accent: activeTask.accent || 'US',
+        repeatCount: activeTask.playPromptTwice ? 2 : 1,
+      });
+    }
+
+    // Step 3: Preparation Countdown
+    setPhase('prep');
+    runCountdown(activeTask.prepSeconds, () => {
+      beginRecordingWindow();
+    });
+  }
+
+  async function beginRecordingWindow() {
+    if (!activeTask) return;
+    stopAllTimers();
+    playExamBeep(880, 0.2);
+
+    try {
+      const rec = new SafariAudioRecorder();
+      recorderRef.current = rec;
+      await rec.start((bars) => setWaveform(bars));
+      setPhase('recording');
+
+      runCountdown(activeTask.speakSeconds, () => {
+        finishRecordingWindow();
+      });
+    } catch (err: unknown) {
+      setPhase('idle');
+      setErrorMsg(err instanceof Error ? err.message : 'Microphone access denied.');
+    }
+  }
+
+  async function finishRecordingWindow() {
+    stopAllTimers();
+    if (!recorderRef.current) return;
+    try {
+      const result = await recorderRef.current.stop();
+      playExamBeep(660, 0.16);
+      setRecording(result);
+      setPhase('recorded');
+    } catch (err: unknown) {
+      setPhase('idle');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed stopping recorder.');
+    }
+  }
+
+  async function handleEvaluateRecording() {
+    if (!activeTask || !recording) return;
+    setGrading(true);
+    setErrorMsg('');
+    try {
+      const res = await clientApi.evaluateSpeaking({
+        taskId: activeTask.id,
+        audioBase64: recording.base64,
+        mimeType: recording.mimeType,
+        durationSec: recording.durationSec,
+        rmsDb: recording.rmsDb,
+        silenceRatio: recording.silenceRatio,
+        clippingDetected: recording.clippingDetected,
+        isFullMock: mode === 'mock',
+      });
+      setEvaluation(res.evaluation);
+      onAttemptSaved();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Evaluation failed.');
+    } finally {
+      setGrading(false);
+    }
+  }
+
+  if (!activeTask) {
+    return <div className="py-16 text-center text-slate-500">Loading Speaking Studio...</div>;
+  }
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-5">
+      {/* Header & Task Picker */}
+      <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              stopAllTimers();
+              stopAllSpeech();
+              recorderRef.current?.cancel();
+              onBack();
+            }}
+            className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
+          >
+            <ArrowLeft className="w-4 h-4" /> Exit
+          </button>
+          <div>
+            <div className="font-bold text-sm sm:text-base">{activeTask.title}</div>
+            <div className="text-xs text-slate-500 tabular-nums">
+              Prep {activeTask.prepSeconds}s • Speak {activeTask.speakSeconds}s • Rubric 0–
+              {activeTask.maxRubricScore}
+              {activeTask.playPromptTwice ? ' • Prompt Played 2×' : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* 11-Task Selector Strip */}
+        <div className="flex flex-wrap gap-1">
+          {tasks.map((t, idx) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                stopAllTimers();
+                stopAllSpeech();
+                recorderRef.current?.cancel();
+                setTaskIdx(idx);
+                setPhase('idle');
+                setRecording(null);
+                setEvaluation(null);
+                setErrorMsg('');
+              }}
+              className={`w-7 h-7 rounded-lg text-xs font-bold tabular-nums transition ${
+                idx === taskIdx
+                  ? 'bg-[#007AFF] text-white'
+                  : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {t.questionNumber}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Prompt & Visual / Schedule Stimulus */}
+      <div className="ios-card p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-sm sm:text-[15px] font-medium text-slate-700 dark:text-slate-200 leading-relaxed">
+            {activeTask.promptText}
+          </p>
+          {activeTask.audioPromptScript && (
+            <button
+              type="button"
+              onClick={() =>
+                playPromptOrScript({
+                  script: activeTask.audioPromptScript!,
+                  accent: activeTask.accent || 'US',
+                  repeatCount: activeTask.playPromptTwice ? 2 : 1,
+                })
+              }
+              className="ios-btn-secondary px-3 py-1.5 min-h-[36px] text-xs shrink-0"
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>{activeTask.playPromptTwice ? 'Play 2×' : 'Listen'}</span>
+            </button>
+          )}
+        </div>
+
+        {activeTask.readAloudText && (
+          <div className="p-4 sm:p-5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] text-base sm:text-lg leading-relaxed font-medium">
+            {activeTask.readAloudText}
+          </div>
+        )}
+
+        {activeTask.svgScene && (
+          <div
+            className="rounded-xl overflow-hidden border border-black/5 dark:border-white/10"
+            dangerouslySetInnerHTML={{ __html: activeTask.svgScene }}
+          />
+        )}
+
+        {activeTask.scheduleTable && (
+          <div className="rounded-xl border border-black/10 dark:border-white/10 overflow-hidden">
+            <div className="bg-[#007AFF]/10 px-4 py-2.5 font-bold text-xs sm:text-sm text-[#007AFF]">
+              {activeTask.scheduleTable.title}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="bg-[#F2F2F7] dark:bg-[#2C2C2E]">
+                    {activeTask.scheduleTable.headers.map((h, i) => (
+                      <th key={i} className="p-2.5 font-bold">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/5 dark:divide-white/10">
+                  {activeTask.scheduleTable.rows.map((r, rIdx) => (
+                    <tr key={rIdx}>
+                      {r.map((cell, cIdx) => (
+                        <td key={cIdx} className="p-2.5">
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {activeTask.scheduleTable.footerNote && (
+              <div className="px-4 py-2 bg-[#FF9500]/10 text-xs font-semibold text-[#C93400] dark:text-[#FF9F0A]">
+                {activeTask.scheduleTable.footerNote}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ETS Countdown + Live Waveform Recording Console */}
+      <div className="ios-card p-6 text-center space-y-4">
+        {phase === 'idle' && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500">
+              Tap Start for official ETS prep + recording timers, or jump straight to Recording.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={startAutomatedEtsSequence}
+                className="ios-btn-primary px-6"
+              >
+                <Mic className="w-4 h-4" />
+                <span>Start Official ETS Timer</span>
+              </button>
+              <button
+                type="button"
+                onClick={beginRecordingWindow}
+                className="ios-btn-secondary px-5"
+              >
+                <SkipForward className="w-4 h-4" />
+                <span>Skip Prep &amp; Record Now</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(phase === 'reading_schedule' || phase === 'playing_prompt' || phase === 'prep') && (
+          <div className="space-y-3">
+            <div className="text-xs font-bold uppercase tracking-wider text-[#007AFF]">
+              {phase === 'reading_schedule'
+                ? 'Reading Schedule Time (45s)'
+                : phase === 'playing_prompt'
+                ? activeTask.playPromptTwice
+                  ? 'Playing Caller Prompt Twice...'
+                  : 'Listening to Question Prompt...'
+                : 'Preparation Time'}
+            </div>
+            {phase !== 'playing_prompt' && (
+              <div className="text-5xl font-extrabold tabular-nums text-[#007AFF]">
+                00:{String(countdown).padStart(2, '0')}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={beginRecordingWindow}
+              className="ios-btn-secondary text-xs"
+            >
+              Start Speaking Immediately
+            </button>
+          </div>
+        )}
+
+        {phase === 'recording' && (
+          <div className="space-y-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FF3B30]/15 text-[#FF3B30] text-xs font-bold animate-pulse">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FF3B30]" />
+              <span>RECORDING LIVE</span>
+            </div>
+
+            <div className="text-5xl font-extrabold tabular-nums text-[#FF3B30]">
+              00:{String(countdown).padStart(2, '0')}
+            </div>
+
+            {/* Live 24-Bar Apple Voice Memos Waveform */}
+            <div className="h-14 flex items-center justify-center gap-1 px-4">
+              {waveform.map((val, i) => (
+                <div
+                  key={i}
+                  className="w-1.5 rounded-full bg-[#FF3B30] transition-all duration-75"
+                  style={{ height: `${Math.round(val * 52)}px` }}
+                />
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={finishRecordingWindow}
+              className="ios-btn-primary bg-[#FF3B30] hover:bg-[#D70015]"
+            >
+              <Square className="w-4 h-4 fill-current" />
+              <span>Stop Recording</span>
+            </button>
+          </div>
+        )}
+
+        {phase === 'recorded' && recording && (
+          <div className="space-y-4">
+            <div className="text-xs font-semibold text-slate-500 tabular-nums">
+              Recorded {recording.durationSec.toFixed(1)}s ({recording.mimeType.split(';')[0]}) •
+              RMS {recording.rmsDb.toFixed(1)} dB
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => new Audio(recording.objectUrl).play()}
+                className="ios-btn-secondary text-sm"
+              >
+                <Play className="w-4 h-4" />
+                <span>Play Current Take</span>
+              </button>
+
+              {previousRecordingUrl && (
+                <button
+                  type="button"
+                  onClick={() => new Audio(previousRecordingUrl).play()}
+                  className="ios-btn-secondary text-xs"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Compare Previous Take</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={startAutomatedEtsSequence}
+                className="ios-btn-secondary text-sm"
+              >
+                Re-Record
+              </button>
+
+              <button
+                type="button"
+                disabled={grading}
+                onClick={handleEvaluateRecording}
+                className="ios-btn-primary text-sm"
+              >
+                {grading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Running 4-Stage Audit...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    <span>Score with Multi-Agent Grader</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="p-3.5 rounded-xl bg-[#FF3B30]/12 text-[#D70015] dark:text-[#FF453A] text-xs font-semibold flex items-center justify-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Multi-Agent Result Sheet */}
+      {evaluation && (
+        <MultiAgentResultSheet
+          evaluation={evaluation}
+          settings={settings}
+          onRetry={() => {
+            setPhase('idle');
+            setEvaluation(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
