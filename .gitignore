@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.local
+storage/*.db
+storage/*.db-shm
+storage/*.db-wal
+storage/certs/
+storage/recordings/
+storage/tts/
+*.log
+.DS_Store

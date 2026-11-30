@@ -1,0 +1,675 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type {
+  AppSettings,
+  LRStimulusGroup,
+  SpeakingTaskSpec,
+  WritingTaskSpec,
+  TengQuestion,
+  MultiAgentEvaluation,
+  SrsMistakeCard,
+} from '../shared/types';
+import {
+  SEED_LR_GROUPS,
+  SEED_SPEAKING_TASKS,
+  SEED_WRITING_TASKS,
+  SEED_TENG_QUESTIONS,
+} from './seedBank';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const STORAGE_DIR = path.resolve(__dirname, '..', '..', 'storage');
+export const RECORDINGS_DIR = path.join(STORAGE_DIR, 'recordings');
+export const TTS_DIR = path.join(STORAGE_DIR, 'tts');
+const DB_PATH = path.join(STORAGE_DIR, 'polimi_toeic.db');
+
+for (const dir of [STORAGE_DIR, RECORDINGS_DIR, TTS_DIR]) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
+
+export const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+const DEFAULT_SETTINGS_INTERNAL = {
+  geminiApiKey: '',
+  examinerModel: 'gemini-3.5-flash-lite',
+  examinerThinking: 'low',
+  auditorModel: 'gemini-4-hydrogen',
+  auditorHighThinking: 'medium',
+  auditorLowThinking: 'low',
+  ultraBudgetMode: false,
+  ultraBudgetModel: 'gemini-3.8-flash',
+  ultraBudgetThinking: 'low',
+  coachModel: 'gemini-3.5-flash-lite',
+  coachThinking: 'minimal',
+  ttsModel: 'gemini-3.8-flash-lite-tts',
+  generatorModel: 'gemini-3.5-flash-lite',
+  polimiPreset: 'magistrale',
+  customLrTarget: 785,
+  customSwTarget: 310,
+  theme: 'system',
+} as const;
+
+export function initDatabase(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS kv_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS lr_groups (
+      id TEXT PRIMARY KEY,
+      part INTEGER NOT NULL,
+      section TEXT NOT NULL,
+      pack_id TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS speaking_tasks (
+      id TEXT PRIMARY KEY,
+      pack_id TEXT NOT NULL,
+      question_number INTEGER NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS writing_tasks (
+      id TEXT PRIMARY KEY,
+      pack_id TEXT NOT NULL,
+      question_number INTEGER NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS teng_questions (
+      id TEXT PRIMARY KEY,
+      question_number INTEGER NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS exam_attempts (
+      id TEXT PRIMARY KEY,
+      exam_type TEXT NOT NULL, -- 'lr_drill' | 'lr_mock' | 'speaking' | 'writing' | 'teng'
+      part_key TEXT NOT NULL,  -- e.g. 'LR_P5', 'LR_FULL', 'SPK_Q11', 'WRT_Q8', 'TENG'
+      raw_score REAL NOT NULL,
+      max_raw_score REAL NOT NULL,
+      scaled_score INTEGER NOT NULL,
+      max_scaled_score INTEGER NOT NULL,
+      listening_scaled INTEGER,
+      reading_scaled INTEGER,
+      metadata_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS part_accuracy_stats (
+      bucket_key TEXT PRIMARY KEY, -- 'LR_P1'..'LR_P7', 'SPK_Q1'..'SPK_Q11', 'WRT_Q1'..'WRT_Q8', 'TENG'
+      attempts_count INTEGER NOT NULL DEFAULT 0,
+      score_sum REAL NOT NULL DEFAULT 0,
+      max_sum REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_eval_cache (
+      sha256_key TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      modality TEXT NOT NULL,
+      question_number INTEGER NOT NULL,
+      evaluation_json TEXT NOT NULL,
+      hit_count INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS tts_cache (
+      sha256_key TEXT PRIMARY KEY,
+      file_name TEXT NOT NULL,
+      model_name TEXT NOT NULL,
+      accent TEXT NOT NULL,
+      byte_size INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS token_telemetry (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purpose TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      model_name TEXT NOT NULL,
+      thinking_level TEXT NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+      thinking_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cost_usd REAL NOT NULL DEFAULT 0,
+      cache_hit INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS srs_mistakes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedup_key TEXT UNIQUE NOT NULL,
+      source_type TEXT NOT NULL,
+      part_label TEXT NOT NULL,
+      front_prompt TEXT NOT NULL,
+      user_mistake TEXT NOT NULL,
+      correct_target TEXT NOT NULL,
+      explanation_it TEXT NOT NULL,
+      explanation_en TEXT NOT NULL,
+      srs_box INTEGER NOT NULL DEFAULT 0,
+      ease_factor REAL NOT NULL DEFAULT 2.5,
+      interval_days REAL NOT NULL DEFAULT 0,
+      due_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  // Initialize default settings if missing
+  const upsertSetting = db.prepare(`
+    INSERT OR IGNORE INTO kv_settings (key, value_json) VALUES (?, ?)
+  `);
+  for (const [k, v] of Object.entries(DEFAULT_SETTINGS_INTERNAL)) {
+    upsertSetting.run(k, JSON.stringify(v));
+  }
+
+  seedStarterContent();
+}
+
+function seedStarterContent(): void {
+  const count = (db.prepare('SELECT COUNT(*) AS cnt FROM lr_groups').get() as { cnt: number }).cnt;
+  if (count > 0) return;
+
+  db.exec('BEGIN');
+  try {
+    const insLr = db.prepare(
+      'INSERT OR IGNORE INTO lr_groups (id, part, section, pack_id, payload_json) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const g of SEED_LR_GROUPS) {
+      insLr.run(g.id, g.part, g.section, g.packId, JSON.stringify(g));
+    }
+
+    const insSpk = db.prepare(
+      'INSERT OR IGNORE INTO speaking_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
+    );
+    for (const t of SEED_SPEAKING_TASKS) {
+      insSpk.run(t.id, t.packId, t.questionNumber, JSON.stringify(t));
+    }
+
+    const insWrt = db.prepare(
+      'INSERT OR IGNORE INTO writing_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
+    );
+    for (const t of SEED_WRITING_TASKS) {
+      insWrt.run(t.id, t.packId, t.questionNumber, JSON.stringify(t));
+    }
+
+    const insTeng = db.prepare(
+      'INSERT OR IGNORE INTO teng_questions (id, question_number, payload_json) VALUES (?, ?, ?)'
+    );
+    for (const q of SEED_TENG_QUESTIONS) {
+      insTeng.run(q.id, q.questionNumber, JSON.stringify(q));
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function readRawSetting<T>(key: string, fallback: T): T {
+  const row = db.prepare('SELECT value_json FROM kv_settings WHERE key = ?').get(key) as
+    | { value_json: string }
+    | undefined;
+  if (!row) return fallback;
+  try {
+    return JSON.parse(row.value_json) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function getServerGeminiApiKey(): string {
+  const fromDb = readRawSetting<string>('geminiApiKey', '').trim();
+  if (fromDb) return fromDb;
+  return (process.env.GEMINI_API_KEY || '').trim();
+}
+
+export function getPublicSettings(): AppSettings {
+  const rawKey = getServerGeminiApiKey();
+  const masked =
+    rawKey.length > 8 ? `${rawKey.slice(0, 4)}••••••••${rawKey.slice(-4)}` : rawKey ? '••••••••' : '';
+
+  return {
+    hasApiKey: Boolean(rawKey),
+    maskedApiKey: masked,
+    examinerModel: readRawSetting('examinerModel', DEFAULT_SETTINGS_INTERNAL.examinerModel),
+    examinerThinking: readRawSetting('examinerThinking', DEFAULT_SETTINGS_INTERNAL.examinerThinking),
+    auditorModel: readRawSetting('auditorModel', DEFAULT_SETTINGS_INTERNAL.auditorModel),
+    auditorHighThinking: readRawSetting('auditorHighThinking', DEFAULT_SETTINGS_INTERNAL.auditorHighThinking),
+    auditorLowThinking: readRawSetting('auditorLowThinking', DEFAULT_SETTINGS_INTERNAL.auditorLowThinking),
+    ultraBudgetMode: readRawSetting('ultraBudgetMode', DEFAULT_SETTINGS_INTERNAL.ultraBudgetMode),
+    ultraBudgetModel: readRawSetting('ultraBudgetModel', DEFAULT_SETTINGS_INTERNAL.ultraBudgetModel),
+    ultraBudgetThinking: readRawSetting('ultraBudgetThinking', DEFAULT_SETTINGS_INTERNAL.ultraBudgetThinking),
+    coachModel: readRawSetting('coachModel', DEFAULT_SETTINGS_INTERNAL.coachModel),
+    coachThinking: readRawSetting('coachThinking', DEFAULT_SETTINGS_INTERNAL.coachThinking),
+    ttsModel: readRawSetting('ttsModel', DEFAULT_SETTINGS_INTERNAL.ttsModel),
+    generatorModel: readRawSetting('generatorModel', DEFAULT_SETTINGS_INTERNAL.generatorModel),
+    polimiPreset: readRawSetting('polimiPreset', DEFAULT_SETTINGS_INTERNAL.polimiPreset),
+    customLrTarget: readRawSetting('customLrTarget', DEFAULT_SETTINGS_INTERNAL.customLrTarget),
+    customSwTarget: readRawSetting('customSwTarget', DEFAULT_SETTINGS_INTERNAL.customSwTarget),
+    theme: readRawSetting('theme', DEFAULT_SETTINGS_INTERNAL.theme),
+  };
+}
+
+export function updateSettings(patch: Record<string, unknown>): AppSettings {
+  const allowedKeys = Object.keys(DEFAULT_SETTINGS_INTERNAL);
+  const stmt = db.prepare(`
+    INSERT INTO kv_settings (key, value_json)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json
+  `);
+
+  db.exec('BEGIN');
+  try {
+    for (const [k, v] of Object.entries(patch)) {
+      if (allowedKeys.includes(k) && v !== undefined) {
+        stmt.run(k, JSON.stringify(v));
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return getPublicSettings();
+}
+
+export function listLrGroups(part?: number): LRStimulusGroup[] {
+  const rows = part
+    ? (db.prepare('SELECT payload_json FROM lr_groups WHERE part = ? ORDER BY created_at ASC').all(part) as Array<{ payload_json: string }>)
+    : (db.prepare('SELECT payload_json FROM lr_groups ORDER BY part ASC, created_at ASC').all() as Array<{ payload_json: string }>);
+  return rows.map((r) => JSON.parse(r.payload_json) as LRStimulusGroup);
+}
+
+export function saveGeneratedLrGroup(group: LRStimulusGroup): void {
+  db.prepare(
+    'INSERT OR REPLACE INTO lr_groups (id, part, section, pack_id, payload_json) VALUES (?, ?, ?, ?, ?)'
+  ).run(group.id, group.part, group.section, group.packId, JSON.stringify(group));
+}
+
+export function listSpeakingTasks(): SpeakingTaskSpec[] {
+  const rows = db
+    .prepare('SELECT payload_json FROM speaking_tasks ORDER BY question_number ASC, created_at DESC')
+    .all() as Array<{ payload_json: string }>;
+  return rows.map((r) => JSON.parse(r.payload_json) as SpeakingTaskSpec);
+}
+
+export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
+  db.prepare(
+    'INSERT OR REPLACE INTO speaking_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
+  ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
+}
+
+export function listWritingTasks(): WritingTaskSpec[] {
+  const rows = db
+    .prepare('SELECT payload_json FROM writing_tasks ORDER BY question_number ASC, created_at DESC')
+    .all() as Array<{ payload_json: string }>;
+  return rows.map((r) => JSON.parse(r.payload_json) as WritingTaskSpec);
+}
+
+export function saveGeneratedWritingTask(task: WritingTaskSpec): void {
+  db.prepare(
+    'INSERT OR REPLACE INTO writing_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
+  ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
+}
+
+export function listTengQuestions(): TengQuestion[] {
+  const rows = db
+    .prepare('SELECT payload_json FROM teng_questions ORDER BY question_number ASC')
+    .all() as Array<{ payload_json: string }>;
+  return rows.map((r) => JSON.parse(r.payload_json) as TengQuestion);
+}
+
+export function recordPartAccuracy(bucketKey: string, score: number, maxScore: number): void {
+  db.prepare(`
+    INSERT INTO part_accuracy_stats (bucket_key, attempts_count, score_sum, max_sum, updated_at)
+    VALUES (?, 1, ?, ?, datetime('now'))
+    ON CONFLICT(bucket_key) DO UPDATE SET
+      attempts_count = attempts_count + 1,
+      score_sum = score_sum + excluded.score_sum,
+      max_sum = max_sum + excluded.max_sum,
+      updated_at = datetime('now')
+  `).run(bucketKey, score, maxScore);
+}
+
+export function recordExamAttempt(params: {
+  id: string;
+  examType: string;
+  partKey: string;
+  rawScore: number;
+  maxRawScore: number;
+  scaledScore: number;
+  maxScaledScore: number;
+  listeningScaled?: number | null;
+  readingScaled?: number | null;
+  metadata?: unknown;
+}): void {
+  db.prepare(`
+    INSERT INTO exam_attempts
+      (id, exam_type, part_key, raw_score, max_raw_score, scaled_score, max_scaled_score, listening_scaled, reading_scaled, metadata_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    params.id,
+    params.examType,
+    params.partKey,
+    params.rawScore,
+    params.maxRawScore,
+    params.scaledScore,
+    params.maxScaledScore,
+    params.listeningScaled ?? null,
+    params.readingScaled ?? null,
+    params.metadata ? JSON.stringify(params.metadata) : null
+  );
+}
+
+export function upsertSrsMistake(params: {
+  dedupKey: string;
+  sourceType: 'lr_question' | 'l1_trap';
+  partLabel: string;
+  frontPrompt: string;
+  userMistake: string;
+  correctTarget: string;
+  explanationIt: string;
+  explanationEn: string;
+}): void {
+  db.prepare(`
+    INSERT INTO srs_mistakes
+      (dedup_key, source_type, part_label, front_prompt, user_mistake, correct_target, explanation_it, explanation_en, srs_box, interval_days, due_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, datetime('now'))
+    ON CONFLICT(dedup_key) DO UPDATE SET
+      user_mistake = excluded.user_mistake,
+      srs_box = 0,
+      interval_days = 0,
+      due_at = datetime('now')
+  `).run(
+    params.dedupKey,
+    params.sourceType,
+    params.partLabel,
+    params.frontPrompt,
+    params.userMistake,
+    params.correctTarget,
+    params.explanationIt,
+    params.explanationEn
+  );
+}
+
+export function listSrsMistakes(): SrsMistakeCard[] {
+  const rows = db
+    .prepare('SELECT * FROM srs_mistakes ORDER BY datetime(due_at) ASC, id DESC')
+    .all() as Array<Record<string, unknown>>;
+  const now = Date.now();
+  return rows.map((r) => {
+    const dueStr = String(r.due_at || '');
+    const dueMs = Date.parse(dueStr.includes('T') ? dueStr : dueStr.replace(' ', 'T') + 'Z');
+    return {
+      id: Number(r.id),
+      sourceType: r.source_type as 'lr_question' | 'l1_trap',
+      partLabel: String(r.part_label),
+      frontPrompt: String(r.front_prompt),
+      userMistake: String(r.user_mistake),
+      correctTarget: String(r.correct_target),
+      explanationIt: String(r.explanation_it),
+      explanationEn: String(r.explanation_en),
+      srsBox: Number(r.srs_box || 0),
+      intervalDays: Number(r.interval_days || 0),
+      dueAt: dueStr,
+      isDue: Number.isNaN(dueMs) || dueMs <= now,
+    };
+  });
+}
+
+export function reviewSrsMistake(cardId: number, rating: 'again' | 'hard' | 'good' | 'easy'): void {
+  const row = db.prepare('SELECT * FROM srs_mistakes WHERE id = ?').get(cardId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return;
+
+  let box = Number(row.srs_box || 0);
+  let ease = Number(row.ease_factor || 2.5);
+  let interval = Number(row.interval_days || 0);
+
+  if (rating === 'again') {
+    box = 0;
+    interval = 0.01; // ~15 minutes
+    ease = Math.max(1.3, ease - 0.2);
+  } else if (rating === 'hard') {
+    box = Math.max(1, box);
+    interval = Math.max(0.5, interval * 1.2);
+    ease = Math.max(1.3, ease - 0.1);
+  } else if (rating === 'good') {
+    box = Math.min(6, box + 1);
+    interval = box === 1 ? 1 : box === 2 ? 3 : Math.round(interval * ease * 10) / 10;
+  } else {
+    box = Math.min(6, box + 2);
+    ease = Math.min(3.0, ease + 0.15);
+    interval = box <= 2 ? 4 : Math.round(interval * ease * 1.35 * 10) / 10;
+  }
+
+  const nextDue = new Date(Date.now() + interval * 86_400_000).toISOString();
+  db.prepare(`
+    UPDATE srs_mistakes
+    SET srs_box = ?, ease_factor = ?, interval_days = ?, due_at = ?
+    WHERE id = ?
+  `).run(box, ease, interval, nextDue, cardId);
+}
+
+export function getCachedEvaluation(sha256Key: string): MultiAgentEvaluation | null {
+  const row = db
+    .prepare('SELECT evaluation_json FROM ai_eval_cache WHERE sha256_key = ?')
+    .get(sha256Key) as { evaluation_json: string } | undefined;
+  if (!row) return null;
+
+  db.prepare('UPDATE ai_eval_cache SET hit_count = hit_count + 1 WHERE sha256_key = ?').run(
+    sha256Key
+  );
+  logTokenTelemetry({
+    purpose: 'sw_evaluation_dedup_hit',
+    stage: 'sha256_cache',
+    modelName: 'sqlite-cache',
+    thinkingLevel: 'minimal',
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    thinkingTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    cacheHit: 1,
+  });
+
+  const parsed = JSON.parse(row.evaluation_json) as MultiAgentEvaluation;
+  return { ...parsed, fromCache: true, totalCostUsd: 0 };
+}
+
+export function saveCachedEvaluation(evaluation: MultiAgentEvaluation): void {
+  db.prepare(`
+    INSERT OR REPLACE INTO ai_eval_cache (sha256_key, task_id, modality, question_number, evaluation_json)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(
+    evaluation.sha256Key,
+    evaluation.taskId,
+    evaluation.modality,
+    evaluation.questionNumber,
+    JSON.stringify(evaluation)
+  );
+}
+
+export function logTokenTelemetry(entry: {
+  purpose: string;
+  stage: string;
+  modelName: string;
+  thinkingLevel: string;
+  inputTokens: number;
+  cachedInputTokens: number;
+  thinkingTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  cacheHit?: number;
+}): void {
+  db.prepare(`
+    INSERT INTO token_telemetry
+      (purpose, stage, model_name, thinking_level, input_tokens, cached_input_tokens, thinking_tokens, output_tokens, cost_usd, cache_hit)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    entry.purpose,
+    entry.stage,
+    entry.modelName,
+    entry.thinkingLevel,
+    entry.inputTokens,
+    entry.cachedInputTokens,
+    entry.thinkingTokens,
+    entry.outputTokens,
+    entry.costUsd,
+    entry.cacheHit ?? 0
+  );
+}
+
+export function getDashboardAndTelemetry() {
+  const recentAttempts = db
+    .prepare('SELECT * FROM exam_attempts ORDER BY id DESC, created_at DESC LIMIT 25')
+    .all() as Array<Record<string, unknown>>;
+
+  // Rolling scores for Polimi Goal Rings
+  const lrRows = db
+    .prepare(
+      "SELECT scaled_score, listening_scaled, reading_scaled FROM exam_attempts WHERE exam_type IN ('lr_mock', 'lr_drill') ORDER BY created_at DESC LIMIT 5"
+    )
+    .all() as Array<{
+    scaled_score: number;
+    listening_scaled: number | null;
+    reading_scaled: number | null;
+  }>;
+
+  const spkRows = db
+    .prepare(
+      "SELECT scaled_score FROM exam_attempts WHERE exam_type = 'speaking' ORDER BY created_at DESC LIMIT 5"
+    )
+    .all() as Array<{ scaled_score: number }>;
+
+  const wrtRows = db
+    .prepare(
+      "SELECT scaled_score FROM exam_attempts WHERE exam_type = 'writing' ORDER BY created_at DESC LIMIT 5"
+    )
+    .all() as Array<{ scaled_score: number }>;
+
+  const tengRows = db
+    .prepare(
+      "SELECT raw_score FROM exam_attempts WHERE exam_type = 'teng' ORDER BY created_at DESC LIMIT 3"
+    )
+    .all() as Array<{ raw_score: number }>;
+
+  const avg = (arr: number[]) =>
+    arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : 0;
+
+  const rollingListening = avg(
+    lrRows.filter((r) => r.listening_scaled != null).map((r) => Number(r.listening_scaled))
+  );
+  const rollingReading = avg(
+    lrRows.filter((r) => r.reading_scaled != null).map((r) => Number(r.reading_scaled))
+  );
+  const rollingLrTotal =
+    rollingListening && rollingReading
+      ? rollingListening + rollingReading
+      : avg(lrRows.map((r) => r.scaled_score));
+
+  const rollingSpeaking = avg(spkRows.map((r) => r.scaled_score));
+  const rollingWriting = avg(wrtRows.map((r) => r.scaled_score));
+  const rollingSwTotal = rollingSpeaking + rollingWriting;
+  const bestTeng = tengRows.length ? Math.max(...tengRows.map((r) => r.raw_score)) : 0;
+
+  const radarStats = db
+    .prepare('SELECT * FROM part_accuracy_stats ORDER BY bucket_key ASC')
+    .all() as Array<{
+    bucket_key: string;
+    attempts_count: number;
+    score_sum: number;
+    max_sum: number;
+  }>;
+
+  // Cost & Cache Telemetry
+  const spendAgg = db
+    .prepare(`
+      SELECT
+        COUNT(*) AS total_events,
+        SUM(CASE WHEN cache_hit = 1 THEN 1 ELSE 0 END) AS dedup_hits,
+        COALESCE(SUM(input_tokens), 0) AS input_tokens,
+        COALESCE(SUM(cached_input_tokens), 0) AS cached_input_tokens,
+        COALESCE(SUM(thinking_tokens), 0) AS thinking_tokens,
+        COALESCE(SUM(output_tokens), 0) AS output_tokens,
+        COALESCE(SUM(cost_usd), 0) AS total_cost_usd
+      FROM token_telemetry
+    `)
+    .get() as Record<string, number>;
+
+  const monthAgg = db
+    .prepare(`
+      SELECT COALESCE(SUM(cost_usd), 0) AS month_cost_usd,
+             COUNT(DISTINCT CASE WHEN stage = 'stage1_examiner' THEN id END) AS graded_submissions
+      FROM token_telemetry
+      WHERE datetime(created_at) >= datetime('now', '-30 days')
+    `)
+    .get() as { month_cost_usd: number; graded_submissions: number };
+
+  const totalInput = Number(spendAgg.input_tokens || 0);
+  const cachedInput = Number(spendAgg.cached_input_tokens || 0);
+  const implicitCacheRatePct =
+    totalInput > 0 ? Math.round((cachedInput / totalInput) * 1000) / 10 : 0;
+
+  const gradedSubs = Math.max(1, Number(monthAgg.graded_submissions || 0));
+  const avgCostPerSubmission =
+    Number(monthAgg.graded_submissions || 0) > 0
+      ? Number((Number(monthAgg.month_cost_usd || 0) / gradedSubs).toFixed(5))
+      : 0;
+
+  const recentTelemetry = db
+    .prepare('SELECT * FROM token_telemetry ORDER BY id DESC LIMIT 20')
+    .all();
+
+  const recentEvaluations = (
+    db
+      .prepare('SELECT evaluation_json FROM ai_eval_cache ORDER BY created_at DESC LIMIT 10')
+      .all() as Array<{ evaluation_json: string }>
+  ).map((r) => JSON.parse(r.evaluation_json) as MultiAgentEvaluation);
+
+  return {
+    rollingScores: {
+      lrTotal: rollingLrTotal,
+      listening: rollingListening,
+      reading: rollingReading,
+      swTotal: rollingSwTotal,
+      speaking: rollingSpeaking,
+      writing: rollingWriting,
+      bestTeng,
+      totalAttempts: recentAttempts.length,
+    },
+    radar: radarStats.map((r) => ({
+      bucketKey: r.bucket_key,
+      attemptsCount: r.attempts_count,
+      accuracyPct: r.max_sum > 0 ? Math.round((r.score_sum / r.max_sum) * 100) : 0,
+    })),
+    costTracker: {
+      totalCostUsd: Number(Number(spendAgg.total_cost_usd || 0).toFixed(5)),
+      runningMonthlyUsd: Number(Number(monthAgg.month_cost_usd || 0).toFixed(5)),
+      avgCostPerGradedTaskUsd: avgCostPerSubmission,
+      implicitCacheHitRatePct: implicitCacheRatePct,
+      dedupSavesCount: Number(spendAgg.dedup_hits || 0),
+      inputTokens: totalInput,
+      cachedInputTokens: cachedInput,
+      thinkingTokens: Number(spendAgg.thinking_tokens || 0),
+      outputTokens: Number(spendAgg.output_tokens || 0),
+      recentTelemetry,
+    },
+    recentAttempts,
+    recentEvaluations,
+  };
+}
