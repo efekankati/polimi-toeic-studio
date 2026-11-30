@@ -650,6 +650,189 @@ export const SEED_LR_GROUPS: LRStimulusGroup[] = [
       },
     ],
   },
+
+  // EXTRA PART 2 & PART 5 & PART 7 TRIPLE PASSAGE FOR RICHER MINI-TESTS & FULL TESTS
+  {
+    id: 'lr-p2-g4',
+    part: 2,
+    section: 'listening',
+    packId: 'starter-pack-1',
+    accent: 'UK',
+    audioScript:
+      'Question: Haven’t the solar inverters arrived at the Bergamo warehouse yet? (A) No, customs clearance took longer than expected. (B) Yes, I inverted the chart colors. (C) Every Tuesday morning at nine.',
+    questions: [
+      {
+        id: 'lr-p2-q23',
+        groupId: 'lr-p2-g4',
+        part: 2,
+        section: 'listening',
+        questionNumber: 23,
+        stem: 'Listen to the negative question and three responses. Choose the best response.',
+        choices: [
+          '(A) No, customs clearance took longer than expected.',
+          '(B) Yes, I inverted the chart colors.',
+          '(C) Every Tuesday morning at nine.',
+        ],
+        correctIndex: 0,
+        explanationEn:
+          'In English negative questions ("Haven’t they arrived yet?"), "No" means "No, they haven’t arrived", regardless of how the question was phrased!',
+        explanationIt:
+          'Attenzione alle domande negative inglesi ("Haven’t they arrived?"): in inglese si risponde "No" se NON sono arrivati (al contrario dell’uso colloquiale ambiguo!). (B) usa il suono simile "inverted" come trappola fonetica.',
+        italianTrapNote: 'Negative question logic + similar-sounding word trap ("inverters" vs "inverted").',
+        grammarTag: 'Part 2 • Negative Question',
+      },
+    ],
+  },
+  {
+    id: 'lr-p5-g2',
+    part: 5,
+    section: 'reading',
+    packId: 'starter-pack-1',
+    questions: [
+      {
+        id: 'lr-p5-q24',
+        groupId: 'lr-p5-g2',
+        part: 5,
+        section: 'reading',
+        questionNumber: 24,
+        stem: 'Before _______ the cleanroom, technicians must place all mobile devices in anti-static lockers.',
+        choices: ['(A) enter', '(B) entered', '(C) entering', '(D) to enter'],
+        correctIndex: 2,
+        explanationEn:
+          'After prepositions/conjunctions like "Before / After / Upon / While" without a subject, use the -ing form ("Before entering").',
+        explanationIt:
+          'In italiano diciamo "Prima DI entrare" (infinito), ma in inglese dopo preposizione ("Before / After / Without") va SEMPRE la forma in -ing ("Before entering", MAI "Before to enter")!',
+        italianTrapNote: 'Italian infinitive calque: "Prima di entrare" -> "Before ENTERING" (never "Before to enter").',
+        grammarTag: 'Part 5 • Gerund After Preposition',
+      },
+      {
+        id: 'lr-p5-q25',
+        groupId: 'lr-p5-g2',
+        part: 5,
+        section: 'reading',
+        questionNumber: 25,
+        stem: 'The newly installed laser cutter operates _______ more quietly than the previous model.',
+        choices: ['(A) very', '(B) much', '(C) so', '(D) many'],
+        correctIndex: 1,
+        explanationEn:
+          'Comparative adverbs/adjectives ("more quietly") are intensified with "much / far / considerably / significantly", never with "very".',
+        explanationIt:
+          'Davanti a un comparativo ("more quietly / faster") non si può MAI usare "very": si usa "much / far / значительно (considerably)".',
+        grammarTag: 'Part 5 • Comparative Intensifier',
+      },
+      {
+        id: 'lr-p5-q26',
+        groupId: 'lr-p5-g2',
+        part: 5,
+        section: 'reading',
+        questionNumber: 26,
+        stem: 'Should you _______ any discrepancies on your travel reimbursement form, contact Accounting within five business days.',
+        choices: ['(A) notice', '(B) noticed', '(C) noticing', '(D) notices'],
+        correctIndex: 0,
+        explanationEn:
+          'Inverted First Conditional ("Should you notice..." = "If you should notice...") always takes the bare infinitive ("notice").',
+        explanationIt:
+          'Costruzione formale da TOEIC alto punteggio: "Should you + forma base" sostituisce "If you..." nelle comunicazioni aziendali!',
+        grammarTag: 'Part 5 • Inverted Conditional (Should)',
+      },
+      {
+        id: 'lr-p5-q27',
+        groupId: 'lr-p5-g2',
+        part: 5,
+        section: 'reading',
+        questionNumber: 27,
+        stem: 'The board praised Chief Architect Elena Rossi, _______ sustainable façade design won the European Green Award.',
+        choices: ['(A) who', '(B) whom', '(C) whose', '(D) which'],
+        correctIndex: 2,
+        explanationEn:
+          'Possessive relative pronoun "whose" links the person ("Elena Rossi") directly to the noun phrase she owns ("sustainable façade design").',
+        explanationIt:
+          'Davanti a un sostantivo posseduto senza articolo ("___ sustainable façade design" = il cui progetto) serve il relativo possessivo "whose".',
+        grammarTag: 'Part 5 • Relative Pronouns (Whose)',
+      },
+    ],
+  },
+  {
+    id: 'lr-p7-g2-triple',
+    part: 7,
+    section: 'reading',
+    packId: 'starter-pack-1',
+    passages: [
+      {
+        label: 'Passage 1 of 3: Procurement Policy Excerpt — AlpiMed Devices',
+        docType: 'memo',
+        headerMeta: 'Policy FIN-204: Expedited Prototyping Orders',
+        body: `Engineering teams ordering custom 3D-printed enclosures may request rush fabrication:\n• Standard Turnaround (7 business days): €0 surcharge\n• Priority 48-Hour Turnaround: +€120 flat fee (waived automatically for orders exceeding €800 before tax)\n• Overnight Courier Delivery to Turin or Milan Labs: +€35\n\nAll rush orders above €600 require digital sign-off from a Department Director.`,
+      },
+      {
+        label: 'Passage 2 of 3: Quote #Q-9041 — VelocePrint S.r.l.',
+        docType: 'schedule',
+        headerMeta: 'Client: AlpiMed R&D (Milan Lab) | Date: June 3',
+        body: `Item 1: 10× Polycarbonate Sensor Housings @ €55.00 = €550.00\nItem 2: 6× Titanium Mounting Brackets @ €50.00 = €300.00\nSubtotal (Parts): €850.00\nSelected Turnaround: Priority 48-Hour (€0.00 — threshold met)\nDelivery Method: Overnight Courier to Milan Lab (€35.00)\nTotal Pre-Tax Quote: €885.00`,
+      },
+      {
+        label: 'Passage 3 of 3: Internal Chat Message',
+        docType: 'chat',
+        headerMeta: 'Luca Moretti (Lead Mechanical Engineer) -> Dr. Sara Villa (R&D Director) — June 3, 11:20 A.M.',
+        body: `Hi Sara — VelocePrint just sent Quote #Q-9041 so we can test the new housings before Friday’s clinical demo. Because the total exceeds €600 and uses 48-hour rush turnaround, the portal won’t let me submit it without your approval click. Could you sign off before 2:00 P.M. today?`,
+      },
+    ],
+    questions: [
+      {
+        id: 'lr-p7-q28',
+        groupId: 'lr-p7-g2-triple',
+        part: 7,
+        section: 'reading',
+        questionNumber: 28,
+        stem: 'Why was the €120 Priority 48-Hour fee waived on Quote #Q-9041?',
+        choices: [
+          '(A) AlpiMed is a first-time customer of VelocePrint.',
+          '(B) The parts subtotal exceeded €800 before tax.',
+          '(C) Delivery is going to the Turin laboratory.',
+          '(D) Standard 7-day turnaround was selected instead.',
+        ],
+        correctIndex: 1,
+        explanationEn:
+          'Passage 1 states the €120 fee is waived for orders exceeding €800 before tax, and Passage 2 shows a €850.00 parts subtotal.',
+        explanationIt:
+          'Sintesi Passage 1 + Passage 2: la tariffa express da €120 è azzerata perché il subtotale pezzi (€850) supera la soglia di €800.',
+        grammarTag: 'Part 7 • Triple-Passage Synthesis',
+      },
+      {
+        id: 'lr-p7-q29',
+        groupId: 'lr-p7-g2-triple',
+        part: 7,
+        section: 'reading',
+        questionNumber: 29,
+        stem: 'Why did Mr. Moretti message Dr. Villa?',
+        choices: [
+          '(A) To report defective titanium brackets.',
+          '(B) To ask whether to switch to standard shipping.',
+          '(C) To obtain mandatory director authorization on the portal.',
+          '(D) To postpone Friday’s clinical demonstration.',
+        ],
+        correctIndex: 2,
+        explanationEn:
+          'Per Policy FIN-204 (Passage 1), rush orders over €600 require a Department Director’s digital sign-off, which Luca requests in Passage 3.',
+        explanationIt:
+          'Collegamento Passage 1 + Passage 3: sopra €600 serve la firma digitale del Direttore di Dipartimento ("digital sign-off").',
+        grammarTag: 'Part 7 • Triple-Passage Purpose',
+      },
+      {
+        id: 'lr-p7-q30',
+        groupId: 'lr-p7-g2-triple',
+        part: 7,
+        section: 'reading',
+        questionNumber: 30,
+        stem: 'How many individual hardware pieces are included in Quote #Q-9041?',
+        choices: ['(A) 6', '(B) 10', '(C) 16', '(D) 55'],
+        correctIndex: 2,
+        explanationEn: '10 Sensor Housings + 6 Titanium Mounting Brackets = 16 pieces in total.',
+        explanationIt: '10 involucri + 6 staffe in titanio = 16 componenti totali.',
+        grammarTag: 'Part 7 • Quantitative Detail',
+      },
+    ],
+  },
 ];
 
 // ALL 11 OFFICIAL ETS TOEIC SPEAKING TASKS (Q1-Q11)
