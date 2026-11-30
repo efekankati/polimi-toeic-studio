@@ -186,9 +186,7 @@ export function initDatabase(): void {
 }
 
 function seedStarterContent(): void {
-  const count = (db.prepare('SELECT COUNT(*) AS cnt FROM lr_groups').get() as { cnt: number }).cnt;
-  if (count > 0) return;
-
+  // Always ensure all starter seed items exist (idempotent INSERT OR IGNORE so new starter items apply cleanly)
   db.exec('BEGIN');
   try {
     const insLr = db.prepare(

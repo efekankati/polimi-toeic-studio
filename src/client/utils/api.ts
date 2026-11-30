@@ -89,10 +89,21 @@ export const clientApi = {
       }
     ),
 
-  getLrBank: (part?: number, fullMock = false) =>
-    apiFetch<{ groups: LRStimulusGroup[] }>(
-      `/api/bank/lr?${part ? `part=${part}&` : ''}${fullMock ? 'fullMock=1' : ''}`
-    ),
+  getLrBank: (options?: {
+    part?: number;
+    fullMock?: boolean;
+    preset?: string;
+    parts?: number[];
+    count?: number;
+  }) => {
+    const q = new URLSearchParams();
+    if (options?.part) q.set('part', String(options.part));
+    if (options?.fullMock) q.set('fullMock', '1');
+    if (options?.preset) q.set('preset', options.preset);
+    if (options?.parts?.length) q.set('parts', options.parts.join(','));
+    if (options?.count) q.set('count', String(options.count));
+    return apiFetch<{ groups: LRStimulusGroup[] }>(`/api/bank/lr?${q.toString()}`);
+  },
 
   getSpeakingBank: () => apiFetch<{ tasks: SpeakingTaskSpec[] }>('/api/bank/speaking'),
 

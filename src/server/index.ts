@@ -136,52 +136,89 @@ app.post('/api/settings/test-key', async (req, res) => {
   }
 });
 
-// Content Bank Endpoints
+// Content Bank Endpoints (Supports Part Drills, Mini-Tests, Custom Mixes, and Full 200Q Mock)
 app.get('/api/bank/lr', (req, res) => {
   const part = req.query.part ? Number(req.query.part) : undefined;
-  let groups = listLrGroups(part);
+  const preset = req.query.preset ? String(req.query.preset) : undefined;
+  const partsCsv = req.query.parts ? String(req.query.parts) : undefined;
+  const targetCount = req.query.count ? Number(req.query.count) : undefined;
 
-  // Full 2-Hour Simulation mode ('full_mock=1') expands/clones the question bank up to 200 items if fewer are currently generated
-  if (req.query.fullMock === '1') {
+  const assembleByBlueprint = (blueprint: Record<number, number>, tag: string) => {
     const baseGroups = listLrGroups();
-    const targetBlueprint: Record<number, number> = {
-      1: 6,
-      2: 25,
-      3: 39,
-      4: 30,
-      5: 30,
-      6: 16,
-      7: 54,
-    };
-    const assembled: typeof groups = [];
+    const assembled: ReturnType<typeof listLrGroups> = [];
     let qGlobal = 1;
 
     for (const p of [1, 2, 3, 4, 5, 6, 7] as const) {
+      const needed = blueprint[p] || 0;
+      if (needed <= 0) continue;
       const pool = baseGroups.filter((g) => g.part === p);
       if (!pool.length) continue;
       let collected = 0;
       let cycle = 0;
-      while (collected < targetBlueprint[p]) {
+      while (collected < needed) {
         const template = pool[cycle % pool.length];
         cycle++;
-        const remaining = targetBlueprint[p] - collected;
+        const remaining = needed - collected;
         const slicedQs = template.questions.slice(0, remaining).map((q) => {
           const num = qGlobal++;
           return {
             ...q,
-            id: `${q.id}-mock-${num}`,
+            id: `${q.id}-${tag}-${num}`,
             questionNumber: num,
           };
         });
         assembled.push({
           ...template,
-          id: `${template.id}-mock-${cycle}`,
+          id: `${template.id}-${tag}-${cycle}`,
           questions: slicedQs,
         });
         collected += slicedQs.length;
       }
     }
-    groups = assembled;
+    return assembled;
+  };
+
+  let groups = listLrGroups(part);
+
+  if (req.query.fullMock === '1' || preset === 'full200') {
+    groups = assembleByBlueprint(
+      { 1: 6, 2: 25, 3: 39, 4: 30, 5: 30, 6: 16, 7: 54 },
+      'mock200'
+    );
+  } else if (preset === 'mini25') {
+    // 15-Minute Balanced 4-Part / 7-Part Quick Mini-Test (25 Q)
+    groups = assembleByBlueprint(
+      { 1: 2, 2: 5, 3: 3, 4: 3, 5: 5, 6: 4, 7: 3 },
+      'mini25'
+    );
+  } else if (preset === 'mini50') {
+    // 30-Minute Quarter/Half Diagnostic Mini-Test (50 Q)
+    groups = assembleByBlueprint(
+      { 1: 3, 2: 8, 3: 9, 4: 6, 5: 10, 6: 4, 7: 10 },
+      'mini50'
+    );
+  } else if (preset === 'listening_mini') {
+    groups = assembleByBlueprint(
+      { 1: 3, 2: 7, 3: 9, 4: 6, 5: 0, 6: 0, 7: 0 },
+      'lmini25'
+    );
+  } else if (preset === 'reading_mini') {
+    groups = assembleByBlueprint(
+      { 1: 0, 2: 0, 3: 0, 4: 0, 5: 10, 6: 4, 7: 11 },
+      'rmini25'
+    );
+  } else if (partsCsv) {
+    const selectedParts = partsCsv
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => n >= 1 && n <= 7);
+    const total = Math.max(5, Math.min(100, targetCount || 20));
+    const perPart = Math.max(1, Math.floor(total / Math.max(1, selectedParts.length)));
+    const bp: Record<number, number> = {};
+    selectedParts.forEach((p, idx) => {
+      bp[p] = idx === selectedParts.length - 1 ? total - perPart * idx : perPart;
+    });
+    groups = assembleByBlueprint(bp, 'custom');
   }
 
   res.json({ groups });

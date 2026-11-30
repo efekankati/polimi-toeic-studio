@@ -15,10 +15,14 @@ import type {
 } from '../../../shared/types';
 import { clientApi } from '../../utils/api';
 import { runWritingStage0Preflight } from '../../../lib/agents/stage0Preflight';
+import {
+  getWritingTaskWeight,
+  rubricToScaled200,
+} from '../../../shared/etsScoring';
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
 
 interface Props {
-  mode: 'practice' | 'mock';
+  mode: 'practice' | 'mini' | 'mock';
   initialQuestionNumber?: number;
   settings: AppSettings;
   onBack: () => void;
@@ -45,14 +49,19 @@ export default function WritingSimulator({
   const [errorMsg, setErrorMsg] = useState('');
   const [hydrated, setHydrated] = useState(false);
 
-  const sessionKey = mode === 'mock' ? 'writing_mock' : 'writing_practice';
+  const sessionKey =
+    mode === 'mock' ? 'writing_mock' : mode === 'mini' ? 'writing_mini' : 'writing_practice';
 
   useEffect(() => {
     Promise.all([
       clientApi.getWritingBank(),
       clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
     ]).then(([res, cpRes]) => {
-      const list = res.tasks || [];
+      const rawList = res.tasks || [];
+      const list =
+        mode === 'mini'
+          ? rawList.filter((t) => [1, 6, 8].includes(t.questionNumber))
+          : rawList;
       setTasks(list);
 
       const saved = cpRes.checkpoint?.state;
@@ -185,9 +194,40 @@ export default function WritingSimulator({
   const wordCount = currentText.trim() ? currentText.trim().split(/\s+/).length : 0;
   const isLocked = Boolean(lockedTasks[activeTask.id]);
   const currentEval = evaluations[activeTask.id];
+  const evalList = Object.values(evaluations);
+  const compositeWriting200 = evalList.length
+    ? rubricToScaled200(
+        evalList.map((ev) => ({
+          rubricScore: ev.stage2.finalRubricScore,
+          maxRubricScore: ev.stage2.maxRubricScore,
+          weight: getWritingTaskWeight(ev.questionNumber),
+        }))
+      )
+    : null;
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
+      {mode !== 'practice' && evalList.length > 0 && (
+        <div className="ios-card p-4 bg-[#5856D6]/[0.08] border-[#5856D6]/25 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm font-semibold">
+          <span>
+            {mode === 'mini' ? 'Writing 3-Task Mini-Test' : 'Full 8-Task Writing Mock'}:{' '}
+            <strong>
+              {evalList.length}/{tasks.length} graded
+            </strong>{' '}
+            • Running Composite Score:{' '}
+            <strong className="text-[#5856D6] tabular-nums">{compositeWriting200}/200</strong>
+          </span>
+          {taskIdx + 1 < tasks.length && (
+            <button
+              type="button"
+              onClick={() => switchTask(taskIdx + 1)}
+              className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
+            >
+              Next Task →
+            </button>
+          )}
+        </div>
+      )}
       {/* Top Bar & 8-Task Switcher */}
       <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">

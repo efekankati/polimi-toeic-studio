@@ -24,10 +24,20 @@ import {
   stopAllSpeech,
   unlockSafariAudio,
 } from '../../utils/safariAudio';
+import {
+  getSpeakingTaskWeight,
+  rubricToScaled200,
+} from '../../../shared/etsScoring';
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
 
+const SCHEDULE_REFERENCE_ANSWERS: Record<number, string> = {
+  8: 'The first keynote lecture is "Grid-Scale Battery Storage" by Dr. Hannah Lindqvist from 10:00 to 11:15 A.M. in Auditorium A.',
+  9: 'No—although the time (11:30–12:45) is unchanged, Prof. Matteo Ferri’s Urban Micro-Mobility workshop was moved from Room B-101 to Room B-204 due to AV upgrades.',
+  10: 'There are two workshops: (1) 11:30–12:45, "Urban Micro-Mobility Design" with Prof. Matteo Ferri in Room B-204 (relocated from B-101); and (2) 16:00–17:15, "Hydrogen Fuel-Cell Testing" with Dr. Kenji Sato in Lab C-12.',
+};
+
 interface Props {
-  mode: 'practice' | 'mock';
+  mode: 'practice' | 'mini' | 'mock';
   initialQuestionNumber?: number;
   settings: AppSettings;
   onBack: () => void;
@@ -53,18 +63,25 @@ export default function SpeakingSimulator({
 
   const [grading, setGrading] = useState(false);
   const [evaluation, setEvaluation] = useState<MultiAgentEvaluation | null>(null);
+  const [sessionEvals, setSessionEvals] = useState<Record<string, MultiAgentEvaluation>>({});
+  const [showRefAnswer, setShowRefAnswer] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const recorderRef = useRef<SafariAudioRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const sessionKey = mode === 'mock' ? 'speaking_mock' : 'speaking_practice';
+  const sessionKey =
+    mode === 'mock' ? 'speaking_mock' : mode === 'mini' ? 'speaking_mini' : 'speaking_practice';
 
   useEffect(() => {
     Promise.all([
       clientApi.getSpeakingBank(),
       clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
     ]).then(([res, cpRes]) => {
-      const list = res.tasks || [];
+      const rawList = res.tasks || [];
+      const list =
+        mode === 'mini'
+          ? rawList.filter((t) => [1, 3, 6, 9, 11].includes(t.questionNumber))
+          : rawList;
       setTasks(list);
       const savedQNum = cpRes.checkpoint?.state?.qNum as number | undefined;
       const targetQ = savedQNum || initialQuestionNumber;
@@ -76,7 +93,7 @@ export default function SpeakingSimulator({
       stopAllSpeech();
       recorderRef.current?.cancel();
     };
-  }, [initialQuestionNumber, sessionKey]);
+  }, [initialQuestionNumber, sessionKey, mode]);
 
   const activeTask = tasks[taskIdx];
 
@@ -187,6 +204,7 @@ export default function SpeakingSimulator({
         isFullMock: mode === 'mock',
       });
       setEvaluation(res.evaluation);
+      setSessionEvals((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
       onAttemptSaved();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Evaluation failed.');
@@ -199,8 +217,46 @@ export default function SpeakingSimulator({
     return <div className="py-16 text-center text-slate-500">Loading Speaking Studio...</div>;
   }
 
+  const completedEvals = Object.values(sessionEvals);
+  const compositeScore200 = completedEvals.length
+    ? rubricToScaled200(
+        completedEvals.map((ev) => ({
+          rubricScore: ev.stage2.finalRubricScore,
+          maxRubricScore: ev.stage2.maxRubricScore,
+          weight: getSpeakingTaskWeight(ev.questionNumber),
+        }))
+      )
+    : null;
+
   return (
     <div className="max-w-3xl mx-auto space-y-5">
+      {mode !== 'practice' && completedEvals.length > 0 && (
+        <div className="ios-card p-4 bg-[#007AFF]/[0.06] border-[#007AFF]/25 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs sm:text-sm font-semibold">
+            {mode === 'mini' ? 'Speaking 5-Task Mini-Test' : 'Full 11-Task Speaking Mock'}:{' '}
+            <strong>
+              {completedEvals.length}/{tasks.length} tasks graded
+            </strong>{' '}
+            • Running Composite Score:{' '}
+            <strong className="text-[#007AFF] tabular-nums">{compositeScore200}/200</strong>
+          </div>
+          {taskIdx + 1 < tasks.length && (
+            <button
+              type="button"
+              onClick={() => {
+                setTaskIdx((i) => i + 1);
+                setPhase('idle');
+                setRecording(null);
+                setEvaluation(null);
+                setShowRefAnswer(false);
+              }}
+              className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
+            >
+              Next Task →
+            </button>
+          )}
+        </div>
+      )}
       {/* Header & Task Picker */}
       <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -330,6 +386,25 @@ export default function SpeakingSimulator({
             {activeTask.scheduleTable.footerNote && (
               <div className="px-4 py-2 bg-[#FF9500]/10 text-xs font-semibold text-[#C93400] dark:text-[#FF9F0A]">
                 {activeTask.scheduleTable.footerNote}
+              </div>
+            )}
+          </div>
+        )}
+
+        {SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber] && mode !== 'mock' && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowRefAnswer((v) => !v)}
+              className="text-xs font-semibold text-[#007AFF] hover:underline"
+            >
+              {showRefAnswer
+                ? 'Hide Expected Schedule Facts'
+                : 'Show Expected Schedule Facts (Answer Key)'}
+            </button>
+            {showRefAnswer && (
+              <div className="mt-2 p-3 rounded-xl bg-[#34C759]/12 text-[#248A3D] dark:text-[#30D158] text-xs font-semibold">
+                ✓ Expected Facts: {SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber]}
               </div>
             )}
           </div>

@@ -273,6 +273,25 @@ export default function HomeDashboard({
       <section className="grid sm:grid-cols-2 gap-4">
         <button
           type="button"
+          onClick={() => onLaunchLr('mock')}
+          className="ios-card p-5 text-left hover:border-[#007AFF]/40 transition flex items-center justify-between gap-4 sm:col-span-2 bg-gradient-to-r from-[#007AFF]/[0.06] to-transparent"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#007AFF] text-white flex items-center justify-center shrink-0 font-bold text-sm tabular-nums">
+              15m
+            </div>
+            <div>
+              <div className="font-bold text-[16px]">15-Min Quick TOEIC Mini-Test (25 Q)</div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                Balanced slice across Parts 1–7 • Scaled 10–990 projection • Complete Answer Key
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-[#007AFF] shrink-0" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => onLaunchLr('drill', 5)}
           className="ios-card p-5 text-left hover:border-[#007AFF]/40 transition flex items-center justify-between gap-4"
         >
