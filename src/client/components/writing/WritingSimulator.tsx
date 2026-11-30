@@ -1,0 +1,364 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  ArrowLeft,
+  Clock,
+  CheckCircle2,
+  Sparkles,
+  Loader2,
+  Lock,
+  AlertCircle,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  WritingTaskSpec,
+  MultiAgentEvaluation,
+} from '../../../shared/types';
+import { clientApi } from '../../utils/api';
+import { runWritingStage0Preflight } from '../../../lib/agents/stage0Preflight';
+import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
+
+interface Props {
+  mode: 'practice' | 'mock';
+  initialQuestionNumber?: number;
+  settings: AppSettings;
+  onBack: () => void;
+  onAttemptSaved: () => void;
+}
+
+export default function WritingSimulator({
+  mode,
+  initialQuestionNumber = 1,
+  settings,
+  onBack,
+  onAttemptSaved,
+}: Props) {
+  const [tasks, setTasks] = useState<WritingTaskSpec[]>([]);
+  const [taskIdx, setTaskIdx] = useState(0);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [lockedTasks, setLockedTasks] = useState<Record<string, boolean>>({});
+  const [checkedDirectives, setCheckedDirectives] = useState<Record<string, boolean>>({});
+
+  // Official ETS Timers: Q1-5 share 8:00 (480s), Q6 is 10:00 (600s), Q7 is 10:00 (600s), Q8 is 30:00 (1800s)
+  const [secondsLeft, setSecondsLeft] = useState(480);
+  const [grading, setGrading] = useState(false);
+  const [evaluations, setEvaluations] = useState<Record<string, MultiAgentEvaluation>>({});
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    clientApi.getWritingBank().then((res) => {
+      const list = res.tasks || [];
+      setTasks(list);
+      const idx = list.findIndex((t) => t.questionNumber === initialQuestionNumber);
+      const startIdx = idx >= 0 ? idx : 0;
+      setTaskIdx(startIdx);
+      if (list[startIdx]) {
+        setSecondsLeft(list[startIdx].allocatedMinutes * 60);
+      }
+    });
+  }, [initialQuestionNumber]);
+
+  const activeTask = tasks[taskIdx];
+
+  // Reset per-section timer when moving across ETS timed blocks (Q1-5 share one 8m timer!)
+  function switchTask(nextIdx: number) {
+    const prevTask = tasks[taskIdx];
+    const nextTask = tasks[nextIdx];
+    if (!nextTask) return;
+
+    const samePool =
+      prevTask && prevTask.questionNumber <= 5 && nextTask.questionNumber <= 5;
+    if (!samePool) {
+      setSecondsLeft(nextTask.allocatedMinutes * 60);
+    }
+    setTaskIdx(nextIdx);
+    setErrorMsg('');
+  }
+
+  useEffect(() => {
+    if (!activeTask || lockedTasks[activeTask.id]) return;
+    const t = setInterval(() => {
+      setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [activeTask, lockedTasks]);
+
+  const currentText = activeTask ? drafts[activeTask.id] || '' : '';
+
+  // Live zero-cost Stage 0 metrics as user types!
+  const liveStage0 = useMemo(() => {
+    if (!activeTask) return null;
+    return runWritingStage0Preflight({
+      text: currentText,
+      questionNumber: activeTask.questionNumber,
+      mandatoryWords: activeTask.mandatoryWords,
+    });
+  }, [activeTask, currentText]);
+
+  async function handleSubmitWriting() {
+    if (!activeTask) return;
+    setGrading(true);
+    setErrorMsg('');
+    try {
+      if (mode === 'mock' && (activeTask.questionNumber === 6 || activeTask.questionNumber === 7)) {
+        setLockedTasks((prev) => ({ ...prev, [activeTask.id]: true }));
+      }
+      const res = await clientApi.evaluateWriting({
+        taskId: activeTask.id,
+        text: currentText,
+        isFullMock: mode === 'mock',
+      });
+      setEvaluations((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
+      onAttemptSaved();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Writing evaluation failed.');
+    } finally {
+      setGrading(false);
+    }
+  }
+
+  if (!activeTask) {
+    return <div className="py-16 text-center text-slate-500">Loading Writing Studio...</div>;
+  }
+
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = secondsLeft % 60;
+  const wordCount = currentText.trim() ? currentText.trim().split(/\s+/).length : 0;
+  const isLocked = Boolean(lockedTasks[activeTask.id]);
+  const currentEval = evaluations[activeTask.id];
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-5">
+      {/* Top Bar & 8-Task Switcher */}
+      <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onBack}
+            className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
+          >
+            <ArrowLeft className="w-4 h-4" /> Exit
+          </button>
+          <div>
+            <div className="font-bold text-sm sm:text-base">{activeTask.title}</div>
+            <div className="text-xs text-slate-500 tabular-nums">
+              {activeTask.questionNumber <= 5
+                ? 'Shared 8:00 Pool across Q1–Q5 (Free Navigation)'
+                : `${activeTask.allocatedMinutes}:00 Dedicated Block • Rubric 0–${activeTask.maxRubricScore}`}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] text-xs font-bold tabular-nums">
+            <Clock className="w-3.5 h-3.5 text-[#007AFF]" />
+            <span>
+              {String(mins).padStart(2, '0')}:{String(secs).padStart(2, '0')}
+            </span>
+          </div>
+
+          <div className="flex gap-1">
+            {tasks.map((t, idx) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => switchTask(idx)}
+                className={`w-7 h-7 rounded-lg text-xs font-bold tabular-nums transition ${
+                  idx === taskIdx
+                    ? 'bg-[#007AFF] text-white'
+                    : drafts[t.id]?.trim()
+                    ? 'bg-[#34C759]/20 text-[#34C759]'
+                    : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {t.questionNumber}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Split Stimulus + Distraction-Free Editor */}
+      <div className="grid lg:grid-cols-2 gap-4 items-start">
+        {/* Left Stimulus Column */}
+        <div className="ios-card p-5 space-y-4">
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-200 leading-relaxed">
+            {activeTask.promptText}
+          </p>
+
+          {activeTask.svgScene && (
+            <div
+              className="rounded-xl overflow-hidden border border-black/5 dark:border-white/10"
+              dangerouslySetInnerHTML={{ __html: activeTask.svgScene }}
+            />
+          )}
+
+          {/* Mandatory Target Words Live Validator (Q1-Q5) */}
+          {activeTask.mandatoryWords && (
+            <div className="p-3.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] space-y-2">
+              <div className="text-xs font-bold uppercase text-slate-500">
+                Mandatory Target Words (Deterministic Check)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {activeTask.mandatoryWords.map((word, wIdx) => {
+                  const matched = liveStage0?.targetWordsValidation?.[wIdx]?.matched;
+                  return (
+                    <span
+                      key={word}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-bold transition ${
+                        matched
+                          ? 'bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158]'
+                          : 'bg-white dark:bg-[#1C1C1E] text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {matched && <CheckCircle2 className="w-4 h-4 text-[#34C759]" />}
+                      <span>{word}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Source Email & Directive Checklist (Q6-Q7) */}
+          {activeTask.sourceEmail && (
+            <div className="rounded-xl border border-black/10 dark:border-white/10 overflow-hidden text-xs space-y-2 p-4 bg-[#F2F2F7]/60 dark:bg-[#2C2C2E]/60">
+              <div className="space-y-0.5 font-mono text-[11px] text-slate-500 border-b border-black/5 dark:border-white/10 pb-2">
+                <div><strong>From:</strong> {activeTask.sourceEmail.from}</div>
+                <div><strong>To:</strong> {activeTask.sourceEmail.to}</div>
+                <div><strong>Subject:</strong> {activeTask.sourceEmail.subject}</div>
+                <div><strong>Sent:</strong> {activeTask.sourceEmail.sent}</div>
+              </div>
+              <div className="text-sm whitespace-pre-wrap leading-relaxed text-slate-800 dark:text-slate-100 pt-1 font-sans">
+                {activeTask.sourceEmail.body}
+              </div>
+            </div>
+          )}
+
+          {activeTask.directivesChecklist && (
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase text-slate-500">
+                Required Directives Checklist
+              </div>
+              {activeTask.directivesChecklist.map((dir, i) => {
+                const key = `${activeTask.id}-${i}`;
+                return (
+                  <label
+                    key={key}
+                    className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] text-xs font-medium cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(checkedDirectives[key])}
+                      onChange={(e) =>
+                        setCheckedDirectives((prev) => ({ ...prev, [key]: e.target.checked }))
+                      }
+                      className="mt-0.5 accent-[#007AFF]"
+                    />
+                    <span>{dir}</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right Distraction-Free Editor Column */}
+        <div className="ios-card p-5 space-y-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 tabular-nums">
+            <span>
+              Words: <strong className="text-slate-900 dark:text-white">{wordCount}</strong>
+              {activeTask.targetMinWords ? ` / ${activeTask.targetMinWords}+ target` : ''}
+            </span>
+            {isLocked && (
+              <span className="inline-flex items-center gap-1 text-[#FF9500]">
+                <Lock className="w-3.5 h-3.5" /> Locked (Mock Email Rule)
+              </span>
+            )}
+          </div>
+
+          {activeTask.targetMinWords && (
+            <div className="h-1.5 rounded-full bg-[#F2F2F7] dark:bg-[#2C2C2E] overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  wordCount >= activeTask.targetMinWords ? 'bg-[#34C759]' : 'bg-[#007AFF]'
+                }`}
+                style={{
+                  width: `${Math.min(100, Math.round((wordCount / activeTask.targetMinWords) * 100))}%`,
+                }}
+              />
+            </div>
+          )}
+
+          <textarea
+            value={currentText}
+            disabled={isLocked}
+            onChange={(e) =>
+              setDrafts((prev) => ({ ...prev, [activeTask.id]: e.target.value }))
+            }
+            rows={activeTask.questionNumber === 8 ? 14 : activeTask.questionNumber >= 6 ? 10 : 5}
+            placeholder={
+              activeTask.questionNumber <= 5
+                ? 'Type your single complete grammatical sentence here...'
+                : activeTask.questionNumber <= 7
+                ? 'Dear ...,\n\nWrite your professional email response here...'
+                : 'Write your well-structured opinion essay (aim for 300+ words across 4–5 paragraphs)...'
+            }
+            className="w-full p-4 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] focus:bg-white dark:focus:bg-[#1C1C1E] border border-transparent focus:border-[#007AFF] focus:outline-none text-[15px] leading-relaxed resize-y"
+          />
+
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-[#FF3B30]/12 text-[#D70015] dark:text-[#FF453A] text-xs font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            {isLocked && (
+              <button
+                type="button"
+                onClick={() => setLockedTasks((prev) => ({ ...prev, [activeTask.id]: false }))}
+                className="ios-btn-secondary text-xs"
+              >
+                Unlock for Revision
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={grading || wordCount < 2}
+              onClick={handleSubmitWriting}
+              className="ios-btn-primary text-sm"
+            >
+              {grading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Running 4-Stage Audit...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  <span>Verify &amp; Score Writing</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {currentEval && (
+        <MultiAgentResultSheet
+          evaluation={currentEval}
+          settings={settings}
+          onRetry={() => {
+            setLockedTasks((prev) => ({ ...prev, [activeTask.id]: false }));
+            setEvaluations((prev) => {
+              const copy = { ...prev };
+              delete copy[activeTask.id];
+              return copy;
+            });
+          }}
+        />
+      )}
+    </div>
+  );
+}
