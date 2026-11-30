@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  .ios-glass {
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    @apply bg-white/80 dark:bg-[#1C1C1E]/80 border-slate-200/70 dark:border-white/10;
+  }
+
+  .ios-card {
+    @apply bg-white dark:bg-[#1C1C1E] rounded-2xl border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(0,0,0,0.04)];
+  }
+
+  .ios-btn-primary {
+    @apply min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#007AFF] hover:bg-[#0066D6] active:scale-[0.98] text-white font-semibold text-[15px] transition-all disabled:opacity-45 disabled:pointer-events-none select-none;
+  }
+
+  .ios-btn-secondary {
+    @apply min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#767680]/12 dark:bg-white/10 hover:bg-[#767680]/20 dark:hover:bg-white/15 active:scale-[0.98] text-[#007AFF] dark:text-[#409CFF] font-semibold text-[15px] transition-all select-none;
+  }
+
+  .ios-input {
+    @apply min-h-[44px] w-full px-3.5 py-2.5 rounded-xl bg-[#767680]/10 dark:bg-[#2C2C2E] border border-transparent focus:border-[#007AFF] focus:bg-white dark:focus:bg-[#1C1C1E] focus:outline-none text-[15px] transition;
+  }
+}
+
+/* Safe area insets for iPhone Dynamic Island & Home Indicator */
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+.pb-tab-safe {
+  padding-bottom: calc(4.75rem + env(safe-area-inset-bottom));
+}
