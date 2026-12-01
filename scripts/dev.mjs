@@ -62,15 +62,22 @@ const sharedEnv = {
 
 const serverProc = spawn(
   process.execPath,
-  ['--no-warnings=ExperimentalWarning', tsxCli, path.join(rootDir, 'src/server/index.ts')],
-  { cwd: rootDir, stdio: 'inherit', env: sharedEnv }
+  ['--no-warnings=ExperimentalWarning', '--watch', tsxCli, path.join(rootDir, 'src/server/index.ts')],
+  { cwd: rootDir, stdio: ['ignore', 'inherit', 'inherit'], env: sharedEnv }
 );
 
 const clientProc = spawn(
   process.execPath,
   [viteCli, '--host', '0.0.0.0', '--port', clientPort],
-  { cwd: rootDir, stdio: 'inherit', env: sharedEnv }
+  { cwd: rootDir, stdio: ['ignore', 'inherit', 'inherit'], env: sharedEnv }
 );
+
+clientProc.on('exit', (code) => {
+  if (code) console.error(`[vite] exited with code ${code}`);
+});
+serverProc.on('exit', (code) => {
+  if (code) console.error(`[api] exited with code ${code}`);
+});
 
 function shutdown() {
   serverProc.kill();

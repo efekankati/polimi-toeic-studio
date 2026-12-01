@@ -290,7 +290,18 @@ export default function WritingSimulator({
         ]}
         summary={pastSummary}
         activeCheckpoint={activeCheckpointData}
-        onStart={() => setInBriefing(false)}
+        onStart={async () => {
+          if (activeCheckpointData) {
+            await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
+            setActiveCheckpointData(null);
+            setDrafts({});
+            setLockedTasks({});
+            setCheckedDirectives({});
+            setTaskIdx(0);
+            if (tasks[0]) setSecondsLeft(tasks[0].allocatedMinutes * 60);
+          }
+          setInBriefing(false);
+        }}
         onResumeCheckpoint={() => {
           setInBriefing(false);
         }}

@@ -322,7 +322,14 @@ export default function SpeakingSimulator({
         ]}
         summary={pastSummary}
         activeCheckpoint={activeCheckpointData}
-        onStart={() => setInBriefing(false)}
+        onStart={async () => {
+          if (activeCheckpointData) {
+            await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
+            setActiveCheckpointData(null);
+            setTaskIdx(0);
+          }
+          setInBriefing(false);
+        }}
         onResumeCheckpoint={() => {
           setInBriefing(false);
         }}
