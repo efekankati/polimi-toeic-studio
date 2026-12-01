@@ -113,9 +113,10 @@ export async function synthesizeOrGetCachedTts(params: {
       };
 
   // Normalize speaker tags like "Woman (UK):" -> "Woman:" for multiSpeakerVoiceConfig
+  // Do NOT prepend spoken exam directions/explanations so audio starts cleanly with the prompt itself
   const normalizedScript = hasMultiSpeaker
     ? params.script.replace(/\b(Woman|Man)\s*\([A-Z]{2}\):/gi, '$1:')
-    : `Read clearly at authentic ETS TOEIC exam pace:\n${params.script}`;
+    : params.script.trim();
 
   const response = await ai.models.generateContent({
     model: modelName,

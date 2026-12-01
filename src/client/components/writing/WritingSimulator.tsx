@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   Clock,
@@ -54,6 +54,7 @@ export default function WritingSimulator({
   const [errorMsg, setErrorMsg] = useState('');
   const [hydrated, setHydrated] = useState(false);
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
+  const resultRef = useRef<HTMLDivElement | null>(null);
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
   const [activeCheckpointData, setActiveCheckpointData] = useState<{
     label: string;
@@ -206,6 +207,9 @@ export default function WritingSimulator({
       });
       setEvaluations((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
       onAttemptSaved();
+      setTimeout(() => {
+        resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 100);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Writing evaluation failed.');
     } finally {
@@ -556,18 +560,20 @@ export default function WritingSimulator({
       </div>
 
       {currentEval && (
-        <MultiAgentResultSheet
-          evaluation={currentEval}
-          settings={settings}
-          onRetry={() => {
-            setLockedTasks((prev) => ({ ...prev, [activeTask.id]: false }));
-            setEvaluations((prev) => {
-              const copy = { ...prev };
-              delete copy[activeTask.id];
-              return copy;
-            });
-          }}
-        />
+        <div ref={resultRef}>
+          <MultiAgentResultSheet
+            evaluation={currentEval}
+            settings={settings}
+            onRetry={() => {
+              setLockedTasks((prev) => ({ ...prev, [activeTask.id]: false }));
+              setEvaluations((prev) => {
+                const copy = { ...prev };
+                delete copy[activeTask.id];
+                return copy;
+              });
+            }}
+          />
+        </div>
       )}
     </div>
   );
