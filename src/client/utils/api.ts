@@ -131,8 +131,11 @@ export const clientApi = {
     return apiFetch<{ tasks: SpeakingTaskSpec[]; testNumber?: number }>(`/api/bank/speaking${q}`);
   },
 
-  getWritingBank: (testNumber?: number) => {
-    const q = testNumber ? `?testNumber=${testNumber}` : '';
+  getWritingBank: (testNumber?: number, mode?: string) => {
+    const params = new URLSearchParams();
+    if (testNumber) params.set('testNumber', String(testNumber));
+    if (mode) params.set('mode', mode);
+    const q = params.toString() ? `?${params.toString()}` : '';
     return apiFetch<{ tasks: WritingTaskSpec[]; testNumber?: number }>(`/api/bank/writing${q}`);
   },
 

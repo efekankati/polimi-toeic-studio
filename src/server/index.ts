@@ -199,7 +199,8 @@ app.get('/api/bank/speaking', (req, res) => {
 
 app.get('/api/bank/writing', (req, res) => {
   const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
-  res.json({ tasks: listWritingTasks(testNumber), testNumber });
+  const mode = req.query.mode ? String(req.query.mode) : undefined;
+  res.json({ tasks: listWritingTasks(testNumber, mode), testNumber });
 });
 
 app.get('/api/bank/teng', (req, res) => {
@@ -456,7 +457,7 @@ app.post('/api/evaluate/speaking', async (req, res) => {
 app.post('/api/evaluate/writing', async (req, res) => {
   try {
     const { taskId, text = '', isFullMock = false } = req.body || {};
-    const task = listWritingTasks().find((t) => t.id === taskId);
+    const task = listWritingTasks().find((t) => t.id === taskId) || listWritingTasks(1, 'practice').find((t) => t.id === taskId);
     if (!task) {
       return res.status(404).json({ error: 'Writing task not found.' });
     }

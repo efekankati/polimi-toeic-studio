@@ -3,6 +3,7 @@ import { Clock, CheckCircle2, XCircle, ArrowLeft, Award, Eye } from 'lucide-reac
 import type { TengQuestion } from '../../../shared/types';
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import TestBriefingCard from '../common/TestBriefingCard';
+import ResultBreakdownChart from '../common/ResultBreakdownChart';
 
 interface Props {
   testNumber?: number;
@@ -198,29 +199,36 @@ export default function TengSprintSimulator({
 
       {submitted && (
         <div className="ios-card p-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-xs font-bold uppercase text-slate-500">Polimi TENG Result</div>
-            <div className="text-4xl font-extrabold tabular-nums mt-1">
-              {rawScore} <span className="text-lg text-slate-400">/ {questions.length}</span>
+          <div className="space-y-2">
+            <div>
+              <div className="text-xs font-bold uppercase text-slate-500">Polimi TENG Result</div>
+              <div className="text-4xl font-extrabold tabular-nums mt-1">
+                {rawScore} <span className="text-lg text-slate-400">/ {questions.length}</span>
+              </div>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
             <div
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-bold ${
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold ${
                 rawScore >= 24
                   ? 'bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158]'
                   : 'bg-[#FF9500]/15 text-[#C93400] dark:text-[#FF9F0A]'
               }`}
             >
-              <Award className="w-5 h-5" />
+              <Award className="w-4 h-4" />
               <span>
                 {rawScore >= 24
                   ? 'OFA CLEARED (≥ 24/30)'
                   : `${24 - rawScore} more needed for OFA pass`}
               </span>
             </div>
+          </div>
 
+          <ResultBreakdownChart
+            correct={rawScore}
+            wrong={questions.filter((q) => answers[q.id] !== undefined && answers[q.id] !== q.correctIndex).length}
+            empty={questions.filter((q) => answers[q.id] === undefined).length}
+          />
+
+          <div className="w-full flex justify-end pt-1">
             <div className="inline-flex p-0.5 rounded-lg bg-[#767680]/15 dark:bg-[#2C2C2E] text-xs font-semibold">
               <button
                 type="button"

@@ -291,11 +291,18 @@ export default function App() {
                     await clientApi.deleteCheckpoint(key);
                     await loadBootstrap();
                   }}
-                  onLaunchLr={(mode, part) =>
+                  onLaunchLr={(mode, part, testNumber = 1) =>
                     setActiveModule(
                       mode === 'mock'
-                        ? { kind: 'lr', mode: 'mini', preset: 'mini25', durationMinutes: 15, title: '15-Min Quick Mini-Test (25 Q)' }
-                        : { kind: 'lr', mode, part }
+                        ? {
+                            kind: 'lr',
+                            mode: 'mini',
+                            preset: 'mini25',
+                            testNumber,
+                            durationMinutes: 15,
+                            title: `15-Min Quick Mini-Test • Test ${testNumber} (25 Q)`,
+                          }
+                        : { kind: 'lr', mode, part, testNumber }
                     )
                   }
                   onLaunchSpeaking={(qNum) =>
