@@ -7,6 +7,7 @@ import {
   Loader2,
   Lock,
   AlertCircle,
+  BookOpen,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -21,6 +22,7 @@ import {
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
 import TestBriefingCard from '../common/TestBriefingCard';
+import WritingB2Toolkit from './WritingB2Toolkit';
 
 interface Props {
   mode: 'practice' | 'mini' | 'mock';
@@ -54,6 +56,7 @@ export default function WritingSimulator({
   const [errorMsg, setErrorMsg] = useState('');
   const [hydrated, setHydrated] = useState(false);
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
+  const [showB2Toolkit, setShowB2Toolkit] = useState(false);
   const resultRef = useRef<HTMLDivElement | null>(null);
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
   const [activeCheckpointData, setActiveCheckpointData] = useState<{
@@ -143,6 +146,25 @@ export default function WritingSimulator({
   }, [inBriefing, activeTask, lockedTasks]);
 
   const currentText = activeTask ? drafts[activeTask.id] || '' : '';
+
+  function insertToolkitText(snippet: string) {
+    if (!activeTask || lockedTasks[activeTask.id]) return;
+    setDrafts((prev) => {
+      const existing = prev[activeTask.id] || '';
+      if (!existing.trim()) {
+        return { ...prev, [activeTask.id]: snippet };
+      }
+      const needsNewline = snippet.includes('\n');
+      const separator = needsNewline
+        ? existing.endsWith('\n')
+          ? ''
+          : '\n\n'
+        : existing.endsWith(' ') || existing.endsWith('\n')
+        ? ''
+        : ' ';
+      return { ...prev, [activeTask.id]: `${existing}${separator}${snippet}` };
+    });
+  }
 
   // Auto-save Writing drafts, directive checkboxes, and countdown timer to SQLite
   useEffect(() => {
@@ -339,7 +361,20 @@ export default function WritingSimulator({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowB2Toolkit((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition min-h-[34px] ${
+              showB2Toolkit
+                ? 'bg-[#007AFF] text-white'
+                : 'bg-[#007AFF]/10 text-[#007AFF] hover:bg-[#007AFF]/20'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>B2 Vocab &amp; Skills</span>
+          </button>
+
           <div className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] text-xs font-bold tabular-nums">
             <Clock className="w-3.5 h-3.5 text-[#007AFF]" />
             <span>
@@ -367,6 +402,15 @@ export default function WritingSimulator({
           </div>
         </div>
       </div>
+
+      {showB2Toolkit && (
+        <WritingB2Toolkit
+          activeQuestionNumber={activeTask.questionNumber}
+          isLocked={isLocked}
+          onInsertText={insertToolkitText}
+          onClose={() => setShowB2Toolkit(false)}
+        />
+      )}
 
       {/* Split Stimulus + Distraction-Free Editor */}
       <div className="grid lg:grid-cols-2 gap-4 items-start">
