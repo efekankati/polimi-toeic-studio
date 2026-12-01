@@ -17,6 +17,9 @@ import {
   SEED_WRITING_TASKS,
   SEED_TENG_QUESTIONS,
 } from './seedBank';
+import { getSpeakingTasksForTest, getSpeakingPracticeTasks } from './banks/speakingPacks';
+import { getWritingTasksForTest, getWritingPracticeTasks } from './banks/writingPacks';
+import { getTengQuestionsForTest } from './banks/tengPacks';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const STORAGE_DIR = path.resolve(__dirname, '..', '..', 'storage');
@@ -52,6 +55,7 @@ const DEFAULT_SETTINGS_INTERNAL = {
   customLrTarget: 785,
   customSwTarget: 310,
   theme: 'system',
+  examDeadline: '2026-12-11',
 } as const;
 
 export function initDatabase(): void {
@@ -164,6 +168,14 @@ export function initDatabase(): void {
       due_at TEXT NOT NULL DEFAULT (datetime('now')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS session_checkpoints (
+      session_key TEXT PRIMARY KEY,
+      module_kind TEXT NOT NULL,
+      label TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Initialize default settings if missing
@@ -178,9 +190,7 @@ export function initDatabase(): void {
 }
 
 function seedStarterContent(): void {
-  const count = (db.prepare('SELECT COUNT(*) AS cnt FROM lr_groups').get() as { cnt: number }).cnt;
-  if (count > 0) return;
-
+  // Always ensure all starter seed items exist (idempotent INSERT OR IGNORE so new starter items apply cleanly)
   db.exec('BEGIN');
   try {
     const insLr = db.prepare(
@@ -260,6 +270,7 @@ export function getPublicSettings(): AppSettings {
     customLrTarget: readRawSetting('customLrTarget', DEFAULT_SETTINGS_INTERNAL.customLrTarget),
     customSwTarget: readRawSetting('customSwTarget', DEFAULT_SETTINGS_INTERNAL.customSwTarget),
     theme: readRawSetting('theme', DEFAULT_SETTINGS_INTERNAL.theme),
+    examDeadline: readRawSetting('examDeadline', DEFAULT_SETTINGS_INTERNAL.examDeadline),
   };
 }
 
@@ -299,10 +310,15 @@ export function saveGeneratedLrGroup(group: LRStimulusGroup): void {
   ).run(group.id, group.part, group.section, group.packId, JSON.stringify(group));
 }
 
-export function listSpeakingTasks(): SpeakingTaskSpec[] {
+export function listSpeakingTasks(testNumber?: number, mode?: string): SpeakingTaskSpec[] {
+  if (mode === 'practice') return getSpeakingPracticeTasks();
+  if (testNumber && testNumber > 1) {
+    return getSpeakingTasksForTest(testNumber);
+  }
   const rows = db
     .prepare('SELECT payload_json FROM speaking_tasks ORDER BY question_number ASC, created_at DESC')
     .all() as Array<{ payload_json: string }>;
+  if (!rows.length) return getSpeakingTasksForTest(1);
   return rows.map((r) => JSON.parse(r.payload_json) as SpeakingTaskSpec);
 }
 
@@ -312,10 +328,15 @@ export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
   ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
 }
 
-export function listWritingTasks(): WritingTaskSpec[] {
+export function listWritingTasks(testNumber?: number, mode?: string): WritingTaskSpec[] {
+  if (mode === 'practice') return getWritingPracticeTasks();
+  if (testNumber && testNumber > 1) {
+    return getWritingTasksForTest(testNumber);
+  }
   const rows = db
     .prepare('SELECT payload_json FROM writing_tasks ORDER BY question_number ASC, created_at DESC')
     .all() as Array<{ payload_json: string }>;
+  if (!rows.length) return getWritingTasksForTest(1);
   return rows.map((r) => JSON.parse(r.payload_json) as WritingTaskSpec);
 }
 
@@ -325,11 +346,93 @@ export function saveGeneratedWritingTask(task: WritingTaskSpec): void {
   ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
 }
 
-export function listTengQuestions(): TengQuestion[] {
+export function listTengQuestions(testNumber?: number): TengQuestion[] {
+  if (testNumber && testNumber > 1) {
+    return getTengQuestionsForTest(testNumber);
+  }
   const rows = db
     .prepare('SELECT payload_json FROM teng_questions ORDER BY question_number ASC')
     .all() as Array<{ payload_json: string }>;
+  if (!rows.length) return getTengQuestionsForTest(1);
   return rows.map((r) => JSON.parse(r.payload_json) as TengQuestion);
+}
+
+export interface TestAttemptSummary {
+  partKey: string;
+  attemptsCount: number;
+  bestScore: number;
+  maxScore: number;
+  lastScore: number;
+  lastTakenAt: string;
+  listeningScaled?: number | null;
+  readingScaled?: number | null;
+  passed?: boolean;
+}
+
+export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
+  const rows = db
+    .prepare(`
+      SELECT
+        part_key,
+        COUNT(*) AS attempts_count,
+        MAX(scaled_score) AS best_scaled,
+        MAX(raw_score) AS best_raw,
+        MAX(max_scaled_score) AS max_scaled,
+        MAX(max_raw_score) AS max_raw,
+        MAX(created_at) AS last_taken_at
+      FROM exam_attempts
+      GROUP BY part_key
+    `)
+    .all() as Array<Record<string, unknown>>;
+
+  const summaries: Record<string, TestAttemptSummary> = {};
+  for (const r of rows) {
+    const key = String(r.part_key);
+    const latest = db
+      .prepare(
+        'SELECT scaled_score, raw_score, listening_scaled, reading_scaled FROM exam_attempts WHERE part_key = ? ORDER BY created_at DESC LIMIT 1'
+      )
+      .get(key) as Record<string, unknown> | undefined;
+
+    const isTeng = key.startsWith('TENG');
+    const isComplete = key.startsWith('FULL_COMPLETE');
+    const isSw = key.startsWith('SPK_') || key.startsWith('WRT_');
+    const bestScore = isTeng ? Number(r.best_raw || 0) : Number(r.best_scaled || 0);
+    const maxScore = isTeng
+      ? Number(r.max_raw || 30)
+      : isComplete
+      ? Number(r.max_scaled || 1390)
+      : isSw
+      ? 200
+      : Number(r.max_scaled || 990);
+    const lastScore = isTeng
+      ? Number(latest?.raw_score ?? 0)
+      : Number(latest?.scaled_score ?? 0);
+
+    summaries[key] = {
+      partKey: key,
+      attemptsCount: Number(r.attempts_count || 0),
+      bestScore,
+      maxScore,
+      lastScore,
+      lastTakenAt: String(r.last_taken_at || ''),
+      listeningScaled: latest?.listening_scaled != null ? Number(latest.listening_scaled) : null,
+      readingScaled: latest?.reading_scaled != null ? Number(latest.reading_scaled) : null,
+      passed: isTeng
+        ? bestScore >= 24
+        : isComplete
+        ? bestScore >= 1095
+        : isSw
+        ? bestScore >= 150
+        : bestScore >= 785,
+    };
+  }
+  return summaries;
+}
+
+export function getTestSummary(partKey: string): TestAttemptSummary | null {
+  const summaries = getTestAttemptSummaries();
+  return summaries[partKey] || null;
 }
 
 export function recordPartAccuracy(bucketKey: string, score: number, maxScore: number): void {
@@ -672,4 +775,111 @@ export function getDashboardAndTelemetry() {
     recentAttempts,
     recentEvaluations,
   };
+}
+
+export interface SessionCheckpointMeta {
+  sessionKey: string;
+  moduleKind: 'lr' | 'writing' | 'speaking' | 'teng';
+  label: string;
+  routeMeta: Record<string, unknown>;
+  updatedAt: string;
+}
+
+export function upsertSessionCheckpoint(params: {
+  sessionKey: string;
+  moduleKind: 'lr' | 'writing' | 'speaking' | 'teng';
+  label: string;
+  state: Record<string, unknown>;
+}): void {
+  db.prepare(`
+    INSERT INTO session_checkpoints (session_key, module_kind, label, state_json, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(session_key) DO UPDATE SET
+      module_kind = excluded.module_kind,
+      label = excluded.label,
+      state_json = excluded.state_json,
+      updated_at = datetime('now')
+  `).run(params.sessionKey, params.moduleKind, params.label, JSON.stringify(params.state));
+}
+
+export function getSessionCheckpoint(sessionKey: string): {
+  sessionKey: string;
+  moduleKind: string;
+  label: string;
+  state: Record<string, unknown>;
+  updatedAt: string;
+} | null {
+  const row = db
+    .prepare('SELECT * FROM session_checkpoints WHERE session_key = ?')
+    .get(sessionKey) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    sessionKey: String(row.session_key),
+    moduleKind: String(row.module_kind),
+    label: String(row.label),
+    state: JSON.parse(String(row.state_json || '{}')),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function listActiveCheckpoints(): SessionCheckpointMeta[] {
+  const rows = db
+    .prepare('SELECT * FROM session_checkpoints ORDER BY datetime(updated_at) DESC')
+    .all() as Array<Record<string, unknown>>;
+  return rows.map((r) => {
+    const parsed = JSON.parse(String(r.state_json || '{}'));
+    return {
+      sessionKey: String(r.session_key),
+      moduleKind: r.module_kind as SessionCheckpointMeta['moduleKind'],
+      label: String(r.label),
+      routeMeta: (parsed.routeMeta as Record<string, unknown>) || {},
+      updatedAt: String(r.updated_at),
+    };
+  });
+}
+
+export function deleteSessionCheckpoint(sessionKey: string): void {
+  db.prepare('DELETE FROM session_checkpoints WHERE session_key = ?').run(sessionKey);
+}
+
+
+
+
+// Full progress reset: wipes attempts, scores, SRS notebook, saved sessions, graded evaluations and recordings.
+// Keeps API key, model settings, TTS audio cache, and token/cost telemetry.
+export function resetAllProgress(): { backupPath: string } {
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupPath = path.join(STORAGE_DIR, `polimi_toeic.backup-${stamp}.db`);
+  fs.copyFileSync(DB_PATH, backupPath);
+
+  db.exec('BEGIN');
+  try {
+    db.exec(`
+      DELETE FROM exam_attempts;
+      DELETE FROM part_accuracy_stats;
+      DELETE FROM srs_mistakes;
+      DELETE FROM session_checkpoints;
+      DELETE FROM ai_eval_cache;
+    `);
+    db.prepare(
+      `INSERT INTO kv_settings (key, value_json) VALUES ('progressResetEpoch', ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`
+    ).run(JSON.stringify(Date.now()));
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (fs.existsSync(RECORDINGS_DIR)) {
+    for (const f of fs.readdirSync(RECORDINGS_DIR)) {
+      fs.rmSync(path.join(RECORDINGS_DIR, f), { force: true });
+    }
+  }
+  return { backupPath };
+}
+
+export function getProgressResetEpoch(): number {
+  return readRawSetting<number>('progressResetEpoch', 0);
 }

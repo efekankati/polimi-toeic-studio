@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Headphones,
@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   ShieldAlert,
   BookOpen,
+  PlayCircle,
+  Trash2,
 } from 'lucide-react';
 import type { AppSettings, LRPart } from '../../../shared/types';
 import { resolvePolimiTargets } from '../../../shared/polimiPresets';
@@ -17,11 +19,19 @@ import type { BootstrapResponse } from '../../utils/api';
 interface Props {
   settings: AppSettings;
   dashboard: BootstrapResponse['dashboard'];
+  activeCheckpoints: BootstrapResponse['activeCheckpoints'];
   srsDueCount: number;
-  onLaunchLr: (mode: 'drill' | 'mock', part?: LRPart) => void;
-  onLaunchSpeaking: (qNum?: number) => void;
-  onLaunchWriting: (qNum?: number) => void;
-  onLaunchTeng: () => void;
+  onResumeCheckpoint: (cp: BootstrapResponse['activeCheckpoints'][number]) => void;
+  onDiscardCheckpoint: (sessionKey: string) => void;
+  onLaunchLr: (
+    mode: 'drill' | 'mock',
+    part?: LRPart,
+    testNumber?: number,
+    preset?: 'mini25' | 'listening_mini' | 'reading_mini'
+  ) => void;
+  onLaunchSpeaking: (qNum?: number, mode?: 'practice' | 'mini' | 'mock', testNumber?: number) => void;
+  onLaunchWriting: (qNum?: number, mode?: 'practice' | 'mini' | 'mock', testNumber?: number) => void;
+  onLaunchTeng: (testNumber?: number) => void;
   onOpenReview: () => void;
   onOpenSettings: () => void;
 }
@@ -98,7 +108,10 @@ function FitnessRing({
 export default function HomeDashboard({
   settings,
   dashboard,
+  activeCheckpoints,
   srsDueCount,
+  onResumeCheckpoint,
+  onDiscardCheckpoint,
   onLaunchLr,
   onLaunchSpeaking,
   onLaunchWriting,
@@ -106,6 +119,10 @@ export default function HomeDashboard({
   onOpenReview,
   onOpenSettings,
 }: Props) {
+  const [quickMiniTestNum, setQuickMiniTestNum] = useState(1);
+  const [quickMiniKind, setQuickMiniKind] = useState<
+    'mini25' | 'listening_mini' | 'reading_mini' | 'speaking_mini' | 'writing_mini' | 'teng'
+  >('mini25');
   const targets = resolvePolimiTargets(
     settings.polimiPreset,
     settings.customLrTarget,
@@ -158,6 +175,48 @@ export default function HomeDashboard({
             </span>
           </div>
         </div>
+      )}
+
+      {/* CONTINUE IN-PROGRESS SESSIONS CARD (Synced via SQLite across iPhone & Desktop) */}
+      {activeCheckpoints?.length > 0 && (
+        <section className="ios-card p-5 border-[#007AFF]/30 bg-[#007AFF]/[0.05] space-y-3">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#007AFF] flex items-center gap-1.5">
+            <PlayCircle className="w-4 h-4" />
+            <span>Continue Where You Left Off</span>
+          </div>
+          <div className="space-y-2">
+            {activeCheckpoints.map((cp) => (
+              <div
+                key={cp.sessionKey}
+                className="p-3.5 rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/5 dark:border-white/10 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <div className="font-semibold text-sm">{cp.label}</div>
+                  <div className="text-[11px] text-slate-500">
+                    Auto-saved in SQLite • Ready to resume on any device
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onResumeCheckpoint(cp)}
+                    className="ios-btn-primary text-xs px-4 py-2 min-h-[36px]"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDiscardCheckpoint(cp.sessionKey)}
+                    className="p-2 rounded-lg text-slate-400 hover:text-[#FF3B30] transition"
+                    title="Discard saved checkpoint"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* APPLE FITNESS STYLE POLIMI GOAL RINGS */}
@@ -221,9 +280,97 @@ export default function HomeDashboard({
 
       {/* 4-SKILLS QUICK LAUNCH GRID */}
       <section className="grid sm:grid-cols-2 gap-4">
+        <div className="ios-card p-5 sm:col-span-2 bg-gradient-to-r from-[#007AFF]/[0.06] to-transparent space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-[#007AFF] text-white flex items-center justify-center shrink-0 font-bold text-sm tabular-nums">
+                {quickMiniKind === 'writing_mini' ? '25m' : quickMiniKind === 'speaking_mini' ? '8m' : '15m'}
+              </div>
+              <div>
+                <div className="font-bold text-[16px]">
+                  Quick Mini-Test • Test {quickMiniTestNum} (
+                  {quickMiniKind === 'mini25'
+                    ? 'L&R Balanced • 25 Q'
+                    : quickMiniKind === 'listening_mini'
+                    ? 'Listening Focus • 25 Q'
+                    : quickMiniKind === 'reading_mini'
+                    ? 'Reading Focus • 25 Q'
+                    : quickMiniKind === 'speaking_mini'
+                    ? 'Speaking Express • 5 Tasks'
+                    : quickMiniKind === 'writing_mini'
+                    ? 'Writing Express • 3 Tasks'
+                    : 'Polimi TENG • 30 Q'}
+                  )
+                </div>
+                <div className="text-xs text-slate-500 mt-0.5">
+                  Pick any category &amp; distinct edition (1–10) • Answer Key + Score Chart
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (quickMiniKind === 'speaking_mini') {
+                  onLaunchSpeaking(1, 'mini', quickMiniTestNum);
+                } else if (quickMiniKind === 'writing_mini') {
+                  onLaunchWriting(1, 'mini', quickMiniTestNum);
+                } else if (quickMiniKind === 'teng') {
+                  onLaunchTeng(quickMiniTestNum);
+                } else {
+                  onLaunchLr('mock', undefined, quickMiniTestNum, quickMiniKind);
+                }
+              }}
+              className="ios-btn-primary text-xs px-4 py-2"
+            >
+              Open Test {quickMiniTestNum} <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'mini25', label: 'L&R Balanced' },
+                { id: 'listening_mini', label: 'Listening' },
+                { id: 'reading_mini', label: 'Reading' },
+                { id: 'speaking_mini', label: 'Speaking Mini' },
+                { id: 'writing_mini', label: 'Writing Mini' },
+                { id: 'teng', label: 'Polimi TENG' },
+              ] as const
+            ).map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => setQuickMiniKind(k.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                  quickMiniKind === k.id
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                    : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300 hover:bg-black/5'
+                }`}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setQuickMiniTestNum(n)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums transition ${
+                  quickMiniTestNum === n
+                    ? 'bg-[#007AFF] text-white shadow-2xs'
+                    : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300 hover:bg-[#007AFF]/10'
+                }`}
+              >
+                Test {n}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <button
           type="button"
-          onClick={() => onLaunchLr('drill', 5)}
+          onClick={() => onLaunchLr('drill', 1)}
           className="ios-card p-5 text-left hover:border-[#007AFF]/40 transition flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">
@@ -242,7 +389,7 @@ export default function HomeDashboard({
 
         <button
           type="button"
-          onClick={() => onLaunchSpeaking(11)}
+          onClick={() => onLaunchSpeaking(1)}
           className="ios-card p-5 text-left hover:border-[#FF2D55]/40 transition flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">
@@ -261,7 +408,7 @@ export default function HomeDashboard({
 
         <button
           type="button"
-          onClick={() => onLaunchWriting(6)}
+          onClick={() => onLaunchWriting(1)}
           className="ios-card p-5 text-left hover:border-[#5856D6]/40 transition flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">
@@ -280,7 +427,7 @@ export default function HomeDashboard({
 
         <button
           type="button"
-          onClick={onLaunchTeng}
+          onClick={() => onLaunchTeng(1)}
           className="ios-card p-5 text-left hover:border-[#FF9500]/40 transition flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3.5">

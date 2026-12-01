@@ -1,50 +1,81 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Volume2,
   Sparkles,
   Flag,
-  Grid,
   Clock,
   CheckCircle2,
   XCircle,
   ArrowLeft,
   Loader2,
   FileText,
+  Eye,
+  ListChecks,
 } from 'lucide-react';
 import type { LRPart, LRStimulusGroup, LRQuestionItem } from '../../../shared/types';
-import { clientApi } from '../../utils/api';
-import { playPromptOrScript, stopAllSpeech } from '../../utils/safariAudio';
+import { clientApi, type TestAttemptSummary } from '../../utils/api';
+import { playPromptOrScript, stopAllSpeech, unlockSafariAudio } from '../../utils/safariAudio';
+import TestBriefingCard from '../common/TestBriefingCard';
+import ResultBreakdownChart from '../common/ResultBreakdownChart';
+
+export interface LrLaunchConfig {
+  mode: 'drill' | 'mini' | 'mock';
+  testNumber?: number;
+  skipBriefing?: boolean;
+  part?: LRPart;
+  preset?: 'mini25' | 'mini50' | 'listening_mini' | 'reading_mini' | 'full200';
+  customParts?: number[];
+  customCount?: number;
+  durationMinutes?: number;
+  title?: string;
+  startInStudyMode?: boolean;
+}
 
 interface Props {
-  initialMode: 'drill' | 'mock';
-  initialPart?: LRPart;
+  config: LrLaunchConfig;
   hasApiKey: boolean;
   onBack: () => void;
   onAttemptSaved: () => void;
 }
 
 export default function LrSimulator({
-  initialMode,
-  initialPart,
+  config,
   hasApiKey,
   onBack,
   onAttemptSaved,
 }: Props) {
+  const defaultMinutes =
+    config.durationMinutes ||
+    (config.mode === 'mock'
+      ? 120
+      : config.preset === 'mini50'
+      ? 30
+      : config.preset === 'mini25'
+      ? 15
+      : 20);
+
   const [groups, setGroups] = useState<LRStimulusGroup[]>([]);
   const [loading, setLoading] = useState(true);
-  const [studyMode, setStudyMode] = useState(initialMode === 'drill');
+  const [studyMode, setStudyMode] = useState(
+    config.startInStudyMode ?? config.mode === 'drill'
+  );
   const [groupIdx, setGroupIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
   const [playedOnce, setPlayedOnce] = useState<Record<string, boolean>>({});
   const [showTranscript, setShowTranscript] = useState(false);
-  const [showNavigator, setShowNavigator] = useState(false);
+  const [inspectingStimulus, setInspectingStimulus] = useState(false);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+
+  // Post-test full answer key review filter
+  const [showFullAnswerKey, setShowFullAnswerKey] = useState(true);
+  const [answerKeyFilter, setAnswerKeyFilter] = useState<'all' | 'wrong' | 'empty' | 'flagged'>('all');
 
   // Mobile Part 7 swipeable/segmented tab state ('passage' | 'questions')
   const [mobileP7Tab, setMobileP7Tab] = useState<'passage' | 'questions'>('passage');
 
-  // Timer: 120 mins (7200s) in Full Mock, or 20 mins (1200s) in Mini/Drill
-  const [secondsLeft, setSecondsLeft] = useState(initialMode === 'mock' ? 7200 : 1200);
+  const [secondsLeft, setSecondsLeft] = useState(defaultMinutes * 60);
   const [submittedResult, setSubmittedResult] = useState<{
     listeningCorrect: number;
     listeningTotal: number;
@@ -55,21 +86,84 @@ export default function LrSimulator({
     totalScaled: number;
   } | null>(null);
 
-  // AI On-Demand Generation & TTS states
   const [generatingDrill, setGeneratingDrill] = useState(false);
   const [ttsLoadingId, setTtsLoadingId] = useState<string | null>(null);
   const [customAudioUrls, setCustomAudioUrls] = useState<Record<string, string>>({});
   const [statusMsg, setStatusMsg] = useState('');
+  const [hydrated, setHydrated] = useState(false);
+  const [inBriefing, setInBriefing] = useState(!config.skipBriefing);
+  const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [activeCheckpointData, setActiveCheckpointData] = useState<{
+    label: string;
+    updatedAt: string;
+  } | null>(null);
 
-  async function loadBank() {
+  const sessionKey = useMemo(() => {
+    const t = config.testNumber || 1;
+    if (config.mode === 'mock') return `lr_mock_t${t}`;
+    if (config.preset) return `lr_${config.preset}_t${t}`;
+    if (config.customParts?.length) {
+      return `lr_custom_${config.customParts.join('_')}_${config.customCount || 20}_t${t}`;
+    }
+    return `lr_drill_p${config.part || 'all'}_t${t}`;
+  }, [config]);
+
+  const headerTitle =
+    config.title ||
+    (config.mode === 'mock'
+      ? 'Full TOEIC L&R Exam (200 Q)'
+      : config.preset === 'mini25'
+      ? '15-Min Quick Mini-Test (25 Q)'
+      : config.preset === 'mini50'
+      ? '30-Min Diagnostic Mini-Test (50 Q)'
+      : config.preset === 'listening_mini'
+      ? 'Listening Mini-Test (Parts 1–4)'
+      : config.preset === 'reading_mini'
+      ? 'Reading Mini-Test (Parts 5–7)'
+      : config.customParts?.length
+      ? `Custom Mini-Test (Parts ${config.customParts.join(', ')})`
+      : `Part ${config.part || ''} Practice`);
+
+  async function loadBank(ignoreCheckpoint = false) {
     setLoading(true);
     try {
-      const res = await clientApi.getLrBank(
-        initialMode === 'mock' ? undefined : initialPart,
-        initialMode === 'mock'
-      );
+      if (!ignoreCheckpoint) {
+        const cpRes = await clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null }));
+        const saved = cpRes.checkpoint?.state;
+        if (saved && Array.isArray(saved.groups) && saved.groups.length > 0) {
+          setActiveCheckpointData({
+            label: cpRes.checkpoint?.label || 'In-Progress Exam',
+            updatedAt: cpRes.checkpoint?.updatedAt || '',
+          });
+          setGroups(saved.groups as LRStimulusGroup[]);
+          setGroupIdx(Number(saved.groupIdx || 0));
+          setAnswers((saved.answers as Record<string, number>) || {});
+          setFlagged((saved.flagged as Record<string, boolean>) || {});
+          setPlayedOnce((saved.playedOnce as Record<string, boolean>) || {});
+          if (typeof saved.studyMode === 'boolean') setStudyMode(saved.studyMode);
+          if (typeof saved.secondsLeft === 'number') setSecondsLeft(saved.secondsLeft);
+          setStatusMsg('Resumed your saved session where you left off.');
+          setHydrated(true);
+          return;
+        }
+      }
+
+      const res = await clientApi.getLrBank({
+        part: config.mode === 'drill' ? config.part : undefined,
+        fullMock: config.mode === 'mock',
+        preset: config.preset,
+        parts: config.customParts,
+        count: config.customCount,
+        testNumber: config.testNumber || 1,
+      });
       setGroups(res.groups || []);
       setGroupIdx(0);
+      setAnswers({});
+      setRevealedIds({});
+      setFlagged({});
+      setPlayedOnce({});
+      setSecondsLeft(defaultMinutes * 60);
+      setHydrated(true);
     } finally {
       setLoading(false);
     }
@@ -79,29 +173,46 @@ export default function LrSimulator({
     loadBank();
     return () => stopAllSpeech();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialMode, initialPart]);
+  }, [sessionKey]);
 
-  // Countdown timer
   useEffect(() => {
-    if (submittedResult || loading || !groups.length) return;
+    const isMock = config.mode === 'mock';
+    const testNum = config.testNumber || 1;
+    const pKey = isMock
+      ? `LR_MOCK_TEST_${testNum}`
+      : config.preset
+      ? `LR_MINI_TEST_${testNum}`
+      : `LR_DRILL_${config.part || 'custom'}`;
+
+    clientApi
+      .getAttemptSummary(pKey)
+      .then((res) => {
+        if (res.summary) setPastSummary(res.summary);
+      })
+      .catch(() => {});
+  }, [config]);
+
+  useEffect(() => {
+    if (inBriefing || submittedResult || loading || !groups.length) return;
     const t = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s <= 1) {
-          clearInterval(t);
-          return 0;
-        }
-        return s - 1;
-      });
+      setSecondsLeft((s) => (s > 1 ? s - 1 : 0));
     }, 1000);
     return () => clearInterval(t);
-  }, [submittedResult, loading, groups.length]);
+  }, [inBriefing, submittedResult, loading, groups.length]);
 
   const allQuestions = useMemo<LRQuestionItem[]>(
     () => groups.flatMap((g) => g.questions),
     [groups]
   );
 
-  const activeGroup = groups[groupIdx];
+  // Map each questionId back to its group index for 1-tap Jump from Answer Key
+  const questionGroupIndexMap = useMemo(() => {
+    const m = new Map<string, number>();
+    groups.forEach((g, gIdx) => {
+      g.questions.forEach((q) => m.set(q.id, gIdx));
+    });
+    return m;
+  }, [groups]);
 
   function formatTimer(sec: number) {
     const h = Math.floor(sec / 3600);
@@ -112,28 +223,87 @@ export default function LrSimulator({
       : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
+  // Auto-save mid-exam checkpoint to SQLite
+  useEffect(() => {
+    if (!hydrated || submittedResult || !groups.length) return;
+    const answeredCount = Object.keys(answers).length;
+    if (answeredCount === 0 && groupIdx === 0) return;
+
+    const buildPayload = () => ({
+      moduleKind: 'lr' as const,
+      label: `${headerTitle} (${answeredCount}/${allQuestions.length} answered • ${formatTimer(
+        secondsLeft
+      )} left)`,
+      state: {
+        routeMeta: config,
+        groups,
+        groupIdx,
+        answers,
+        flagged,
+        playedOnce,
+        studyMode,
+        secondsLeft,
+      },
+    });
+
+    const t = setTimeout(() => {
+      clientApi.saveCheckpoint(sessionKey, buildPayload()).catch(() => {});
+    }, 900);
+
+    const handleHide = () => {
+      if (document.visibilityState === 'hidden') {
+        clientApi.saveCheckpoint(sessionKey, buildPayload(), true).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleHide);
+
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', handleHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, submittedResult, groups, groupIdx, answers, flagged, playedOnce, studyMode, secondsLeft]);
+
+  const activeGroup = groups[groupIdx];
+
   async function handlePlayAudio(group: LRStimulusGroup) {
     if (!group.audioScript) return;
-    if (!studyMode && playedOnce[group.id]) return;
-
+    unlockSafariAudio();
     setPlayedOnce((prev) => ({ ...prev, [group.id]: true }));
     const cachedUrl = customAudioUrls[group.id] || group.ttsAudioUrl;
-    await playPromptOrScript({
-      audioUrl: cachedUrl,
-      script: group.audioScript,
-      accent: group.accent || 'US',
-    });
+    if (!cachedUrl && hasApiKey) setTtsLoadingId(group.id);
+    try {
+      const res = await playPromptOrScript({
+        audioUrl: cachedUrl,
+        script: group.audioScript,
+        accent: group.accent || 'US',
+        useHdTts: hasApiKey,
+      });
+      if (res.audioUrl && !customAudioUrls[group.id]) {
+        setCustomAudioUrls((prev) => ({ ...prev, [group.id]: res.audioUrl! }));
+      }
+      if (res.error) {
+        setStatusMsg(`HD TTS fallback (${res.error}) — played via browser voice.`);
+      }
+    } finally {
+      setTtsLoadingId((cur) => (cur === group.id ? null : cur));
+    }
   }
 
   async function handleGenerateGeminiTts(group: LRStimulusGroup) {
     if (!group.audioScript) return;
+    unlockSafariAudio();
     setTtsLoadingId(group.id);
     setStatusMsg('');
     try {
       const res = await clientApi.synthesizeTts(group.audioScript, group.accent || 'US');
       setCustomAudioUrls((prev) => ({ ...prev, [group.id]: res.audioUrl }));
       setStatusMsg(res.fromCache ? 'Loaded TTS from disk cache ($0)!' : 'Synthesized & cached TTS to disk!');
-      await playPromptOrScript({ audioUrl: res.audioUrl, script: group.audioScript });
+      await playPromptOrScript({
+        audioUrl: res.audioUrl,
+        script: group.audioScript,
+        accent: group.accent || 'US',
+      });
     } catch (err: unknown) {
       setStatusMsg(err instanceof Error ? err.message : 'TTS error');
     } finally {
@@ -142,14 +312,13 @@ export default function LrSimulator({
   }
 
   async function handleGenerateAiSet() {
-    const targetPart = (initialPart || activeGroup?.part || 5) as LRPart;
+    const targetPart = (config.part || activeGroup?.part || 5) as LRPart;
     setGeneratingDrill(true);
     setStatusMsg('');
     try {
       const res = await clientApi.generateLrDrill(targetPart);
       if (res.groups?.length) {
-        await loadBank();
-        setGroupIdx(Math.max(0, groups.length));
+        await loadBank(true);
         setStatusMsg(`Added ${res.groups.length} new AI Part ${targetPart} set(s) to SQLite!`);
       }
     } catch (err: unknown) {
@@ -161,18 +330,103 @@ export default function LrSimulator({
 
   async function handleFinishTest() {
     stopAllSpeech();
+    await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
     const res = await clientApi.submitLrAttempt({
-      mode: initialMode,
+      mode: config.mode === 'mock' ? 'mock' : 'mini',
+      testNumber: config.testNumber || 1,
+      preset: config.preset,
       answers,
       questions: allQuestions as unknown as Array<Record<string, unknown>>,
     });
     setSubmittedResult(res);
     setStudyMode(true);
+    setShowFullAnswerKey(true);
+    setInspectingStimulus(false);
     onAttemptSaved();
+    setTimeout(() => {
+      resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }
+
+  async function handleExitWithSave() {
+    if (hydrated && !submittedResult && (Object.keys(answers).length > 0 || groupIdx > 0)) {
+      await clientApi
+        .saveCheckpoint(
+          sessionKey,
+          {
+            moduleKind: 'lr',
+            label: `${headerTitle} (${Object.keys(answers).length}/${allQuestions.length} answered • ${formatTimer(
+              secondsLeft
+            )} left)`,
+            state: {
+              routeMeta: config,
+              groups,
+              groupIdx,
+              answers,
+              flagged,
+              playedOnce,
+              studyMode,
+              secondsLeft,
+            },
+          },
+          true
+        )
+        .catch(() => {});
+      onAttemptSaved();
+    }
+    onBack();
   }
 
   if (loading) {
     return <div className="py-16 text-center text-slate-500">Loading ETS L&amp;R Engine...</div>;
+  }
+
+  // Pre-Test Briefing / Starter Page (Timer does not run until candidate explicitly taps "Start Test")
+  if (inBriefing && !submittedResult) {
+    const isMock = config.mode === 'mock';
+    const testNum = config.testNumber || 1;
+    const partKey = isMock
+      ? `LR_MOCK_TEST_${testNum}`
+      : config.preset
+      ? `LR_MINI_TEST_${testNum}`
+      : `LR_DRILL_${config.part || 'custom'}`;
+
+    return (
+      <TestBriefingCard
+        title={headerTitle}
+        categoryLabel={isMock ? 'Full 2-Hour ETS Simulation' : 'Express L&R Simulation'}
+        testNumber={testNum}
+        partKey={partKey}
+        durationMinutes={defaultMinutes}
+        questionCount={allQuestions.length || (isMock ? 200 : config.preset === 'mini50' ? 50 : 25)}
+        benchmarkTarget={{
+          label: 'Polimi Magistrale Goal',
+          scoreRequirement: '785 / 990',
+        }}
+        partsOverview={
+          isMock
+            ? [
+                { name: 'Listening Section (Parts 1–4)', detail: '100 Questions • 45 Minutes' },
+                { name: 'Reading Section (Parts 5–7)', detail: '100 Questions • 75 Minutes' },
+              ]
+            : [
+                { name: 'Balanced 4–7 Part Slice', detail: `${allQuestions.length || 25} Questions` },
+                { name: 'Instant / Post-Test Key', detail: 'ETS Scaled 10–990 Estimate' },
+              ]
+        }
+        instructions={[
+          'Listening audio can only be played once in official test mode.',
+          'Double/Triple passages in Part 7 can be viewed side-by-side or tabbed on mobile.',
+        ]}
+        summary={pastSummary}
+        activeCheckpoint={activeCheckpointData}
+        onStart={() => setInBriefing(false)}
+        onResumeCheckpoint={() => {
+          setInBriefing(false);
+        }}
+        onBack={onBack}
+      />
+    );
   }
 
   if (!activeGroup) {
@@ -187,30 +441,44 @@ export default function LrSimulator({
   }
 
   const hasPassages = Boolean(activeGroup.passages && activeGroup.passages.length > 0);
+  const correctCount = allQuestions.filter((q) => answers[q.id] === q.correctIndex).length;
+  const wrongCount = allQuestions.filter(
+    (q) => answers[q.id] !== undefined && answers[q.id] !== q.correctIndex
+  ).length;
+  const emptyCount = allQuestions.filter((q) => answers[q.id] === undefined).length;
+
+  const filteredReviewQuestions = allQuestions.filter((q) => {
+    if (answerKeyFilter === 'wrong') {
+      return answers[q.id] !== undefined && answers[q.id] !== q.correctIndex;
+    }
+    if (answerKeyFilter === 'empty') return answers[q.id] === undefined;
+    if (answerKeyFilter === 'flagged') return Boolean(flagged[q.id]);
+    return true;
+  });
 
   return (
     <div className="space-y-4">
       {/* Top Exam Control Bar */}
       <div className="ios-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <button type="button" onClick={onBack} className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs">
-            <ArrowLeft className="w-4 h-4" /> Exit
+          <button
+            type="button"
+            onClick={handleExitWithSave}
+            className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
+          >
+            <ArrowLeft className="w-4 h-4" /> Save &amp; Exit
           </button>
           <div>
-            <div className="font-bold text-sm">
-              {initialMode === 'mock'
-                ? 'Full TOEIC L&R Simulation (200 Q)'
-                : `Part ${activeGroup.part} Practice`}
-            </div>
+            <div className="font-bold text-sm">{headerTitle}</div>
             <div className="text-[11px] text-slate-500 tabular-nums">
-              Stimulus {groupIdx + 1} of {groups.length} • Answered {Object.keys(answers).length}/
-              {allQuestions.length}
+              Stimulus {groupIdx + 1}/{groups.length} (Part {activeGroup.part}) • Answered{' '}
+              {Object.keys(answers).length}/{allQuestions.length}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          {initialMode !== 'mock' && (
+          {config.mode !== 'mock' && !submittedResult && (
             <div className="inline-flex p-0.5 rounded-lg bg-[#767680]/15 dark:bg-[#2C2C2E] text-xs font-semibold">
               <button
                 type="button"
@@ -228,7 +496,7 @@ export default function LrSimulator({
                   !studyMode ? 'bg-white dark:bg-[#1C1C1E] text-[#007AFF] shadow-2xs' : 'text-slate-500'
                 }`}
               >
-                Strict Timer
+                Exam Mode
               </button>
             </div>
           )}
@@ -238,22 +506,22 @@ export default function LrSimulator({
             <span>{formatTimer(secondsLeft)}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowNavigator((s) => !s)}
-            className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
-          >
-            <Grid className="w-4 h-4" />
-            <span className="hidden sm:inline">Navigator</span>
-          </button>
-
-          {!submittedResult && (
+          {!submittedResult ? (
             <button
               type="button"
               onClick={handleFinishTest}
               className="ios-btn-primary px-3.5 py-1.5 min-h-[38px] text-xs"
             >
-              Score Test
+              Score &amp; Answer Key
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowFullAnswerKey((v) => !v)}
+              className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
+            >
+              <ListChecks className="w-4 h-4" />
+              <span>{showFullAnswerKey ? 'Hide Key' : 'Full Answer Key'}</span>
             </button>
           )}
         </div>
@@ -265,70 +533,213 @@ export default function LrSimulator({
         </div>
       )}
 
-      {/* Score Summary Banner if Submitted */}
+      {/* Score Summary + Chart + COMPLETE ANSWER KEY REVIEW SHEET */}
       {submittedResult && (
-        <div className="ios-card p-5 bg-gradient-to-r from-[#007AFF]/10 via-transparent to-[#34C759]/10 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-xs font-bold uppercase text-slate-500">
-              Non-Linear ETS Scaled Score Estimate
+        <div ref={resultsRef} className="space-y-4">
+          <div className="ios-card p-5 sm:p-6 bg-gradient-to-r from-[#007AFF]/10 via-transparent to-[#34C759]/10 flex flex-wrap items-center justify-between gap-6">
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold uppercase text-slate-500">
+                ETS Scaled Score Estimate
+              </div>
+              <div className="text-3xl sm:text-4xl font-extrabold tabular-nums">
+                {submittedResult.totalScaled}{' '}
+                <span className="text-base font-semibold text-slate-400">/ 990</span>
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums space-x-3">
+                {submittedResult.listeningScaled != null && (
+                  <span>
+                    Listening: <strong>{submittedResult.listeningScaled}/495</strong> (
+                    {submittedResult.listeningCorrect}/{submittedResult.listeningTotal})
+                  </span>
+                )}
+                {submittedResult.readingScaled != null && (
+                  <span>
+                    Reading: <strong>{submittedResult.readingScaled}/495</strong> (
+                    {submittedResult.readingCorrect}/{submittedResult.readingTotal})
+                  </span>
+                )}
+              </div>
+              <div className="pt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedResult(null);
+                    setInspectingStimulus(false);
+                    loadBank(true);
+                  }}
+                  className="ios-btn-secondary text-xs"
+                >
+                  Retake Fresh
+                </button>
+                {inspectingStimulus && (
+                  <button
+                    type="button"
+                    onClick={() => setInspectingStimulus(false)}
+                    className="ios-btn-primary text-xs"
+                  >
+                    Hide Stimulus &amp; View Key
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="text-3xl font-extrabold tabular-nums mt-0.5">
-              {submittedResult.totalScaled} <span className="text-base font-semibold text-slate-400">/ 990</span>
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums mt-1">
-              {submittedResult.listeningScaled != null && (
-                <span className="mr-4">
-                  Listening: <strong>{submittedResult.listeningScaled}/495</strong> ({submittedResult.listeningCorrect}/{submittedResult.listeningTotal})
-                </span>
-              )}
-              {submittedResult.readingScaled != null && (
-                <span>
-                  Reading: <strong>{submittedResult.readingScaled}/495</strong> ({submittedResult.readingCorrect}/{submittedResult.readingTotal})
-                </span>
-              )}
-            </div>
+
+            <ResultBreakdownChart
+              correct={correctCount}
+              wrong={wrongCount}
+              empty={emptyCount}
+            />
           </div>
-          <div className="text-xs font-medium text-slate-500">
-            Missed items automatically added to your <strong>Review SRS Mistake Notebook</strong>.
-          </div>
+
+          {showFullAnswerKey && !inspectingStimulus && (
+            <div className="ios-card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-base flex items-center gap-2">
+                    <ListChecks className="w-5 h-5 text-[#34C759]" />
+                    <span>Answer Key &amp; Review</span>
+                  </h3>
+                </div>
+
+                <div className="inline-flex flex-wrap p-0.5 rounded-lg bg-[#767680]/15 dark:bg-[#2C2C2E] text-xs font-semibold">
+                  {(
+                    [
+                      { id: 'all', label: `All (${allQuestions.length})` },
+                      { id: 'wrong', label: `Wrong (${wrongCount})` },
+                      { id: 'empty', label: `Empty (${emptyCount})` },
+                      {
+                        id: 'flagged',
+                        label: `Flagged (${allQuestions.filter((q) => flagged[q.id]).length})`,
+                      },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setAnswerKeyFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-md transition ${
+                        answerKeyFilter === f.id
+                          ? 'bg-white dark:bg-[#1C1C1E] text-[#007AFF] shadow-2xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 max-h-[34rem] overflow-y-auto pr-1">
+                {filteredReviewQuestions.map((q) => {
+                  const picked = answers[q.id];
+                  const isRight = picked === q.correctIndex;
+                  const isEmpty = picked === undefined;
+                  const correctText = q.choices[q.correctIndex] || '';
+                  const pickedText = !isEmpty ? q.choices[picked] : 'Not answered';
+                  const targetGIdx = questionGroupIndexMap.get(q.id) ?? 0;
+
+                  return (
+                    <div
+                      key={q.id}
+                      className="p-3.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] space-y-2 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-semibold text-sm text-slate-900 dark:text-white">
+                          <span className="text-[#007AFF] font-bold tabular-nums mr-1.5">
+                            Q{q.questionNumber}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-400 mr-1.5">
+                            Part {q.part}
+                          </span>
+                          {q.stem}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGroupIdx(targetGIdx);
+                            setInspectingStimulus(true);
+                          }}
+                          className="text-[#007AFF] font-bold shrink-0 hover:underline"
+                        >
+                          Inspect →
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg font-semibold ${
+                            isRight
+                              ? 'bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158]'
+                              : isEmpty
+                              ? 'bg-[#8E8E93]/20 text-slate-600 dark:text-slate-300'
+                              : 'bg-[#FF3B30]/15 text-[#D70015] dark:text-[#FF453A]'
+                          }`}
+                        >
+                          {isRight ? '✓ ' : isEmpty ? '○ ' : '✗ '}
+                          Yours: {pickedText}
+                        </span>
+
+                        {!isRight && (
+                          <span className="px-2.5 py-1 rounded-lg bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158] font-bold">
+                            ✓ Answer: {correctText}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {q.explanationIt}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Question Navigator Sheet */}
-      {showNavigator && (
-        <div className="ios-card p-4 space-y-3">
-          <div className="text-xs font-bold uppercase text-slate-500">
-            Question Navigator (Tap to Jump)
-          </div>
-          <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto">
-            {groups.map((g, gIndex) =>
-              g.questions.map((q) => {
-                const answered = answers[q.id] !== undefined;
-                const isFlagged = flagged[q.id];
-                return (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => {
-                      setGroupIdx(gIndex);
-                      setShowNavigator(false);
-                    }}
-                    className={`w-9 h-9 rounded-lg text-xs font-bold tabular-nums border transition ${
-                      isFlagged
-                        ? 'border-[#FF9500] bg-[#FF9500]/20 text-[#FF9500]'
-                        : answered
-                        ? 'border-[#007AFF] bg-[#007AFF] text-white'
-                        : 'border-black/10 dark:border-white/10 bg-[#F2F2F7] dark:bg-[#2C2C2E]'
-                    }`}
-                  >
-                    {q.questionNumber}
-                  </button>
-                );
-              })
-            )}
-          </div>
+      {/* Always-Visible Compact Question Squares Above Stimulus */}
+      {(!submittedResult || inspectingStimulus) && (
+        <div className="ios-card px-4 py-3 flex flex-wrap items-center gap-1.5 max-h-32 overflow-y-auto">
+          {groups.map((g, gIndex) =>
+            g.questions.map((q) => {
+              const isCurrentGroup = gIndex === groupIdx;
+              const answered = answers[q.id] !== undefined;
+              const isFlagged = flagged[q.id];
+              const isRight = submittedResult && answers[q.id] === q.correctIndex;
+              const isWrong =
+                submittedResult && answers[q.id] !== undefined && answers[q.id] !== q.correctIndex;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => {
+                    stopAllSpeech();
+                    setGroupIdx(gIndex);
+                  }}
+                  className={`w-8 h-8 rounded-lg text-xs font-bold tabular-nums border transition ${
+                    isCurrentGroup ? 'ring-2 ring-[#007AFF] ring-offset-1 dark:ring-offset-[#1C1C1E]' : ''
+                  } ${
+                    isRight
+                      ? 'border-[#34C759] bg-[#34C759] text-white'
+                      : isWrong
+                      ? 'border-[#FF3B30] bg-[#FF3B30] text-white'
+                      : isFlagged
+                      ? 'border-[#FF9500] bg-[#FF9500]/20 text-[#FF9500]'
+                      : answered
+                      ? 'border-[#007AFF] bg-[#007AFF] text-white'
+                      : 'border-black/10 dark:border-white/10 bg-[#F2F2F7] dark:bg-[#2C2C2E]'
+                  }`}
+                >
+                  {q.questionNumber}
+                </button>
+              );
+            })
+          )}
         </div>
       )}
+
+      {(!submittedResult || inspectingStimulus) && (
+        <>
 
       {/* Mobile Segmented Switcher for Part 6 & Part 7 Passages */}
       {hasPassages && (
@@ -357,51 +768,56 @@ export default function LrSimulator({
 
       {/* Main Split-Pane (Part 6/7) or Stacked (Part 1-5) Content Area */}
       <div className={hasPassages ? 'grid md:grid-cols-2 gap-4 items-start' : 'space-y-4'}>
-        {/* Left / Top Stimulus Column */}
         {(hasPassages || activeGroup.svgScene || activeGroup.audioScript || activeGroup.visualGraphic) && (
           <div
             className={`space-y-4 ${
               hasPassages && mobileP7Tab === 'questions' ? 'hidden md:block' : ''
             } ${hasPassages ? 'md:max-h-[72vh] md:overflow-y-auto md:pr-1' : ''}`}
           >
-            {/* Listening Audio Controls */}
             {activeGroup.audioScript && (
               <div className="ios-card p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={!studyMode && Boolean(playedOnce[activeGroup.id])}
+                      disabled={ttsLoadingId === activeGroup.id}
                       onClick={() => handlePlayAudio(activeGroup)}
                       className="ios-btn-primary text-xs px-4 py-2"
                     >
-                      <Volume2 className="w-4 h-4" />
+                      {ttsLoadingId === activeGroup.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
                       <span>
-                        {!studyMode && playedOnce[activeGroup.id]
-                          ? 'Audio Played (Mock Rule)'
-                          : `Play Audio (${activeGroup.accent || 'US'} Accent)`}
+                        {ttsLoadingId === activeGroup.id
+                          ? `Loading HD (${activeGroup.accent || 'US'})...`
+                          : playedOnce[activeGroup.id]
+                          ? `Replay Audio (${activeGroup.accent || 'US'})`
+                          : hasApiKey
+                          ? `Play HD TTS (${activeGroup.accent || 'US'})`
+                          : `Play Audio (${activeGroup.accent || 'US'})`}
                       </span>
                     </button>
 
-                    {hasApiKey && (
+                    {hasApiKey && !customAudioUrls[activeGroup.id] && (
                       <button
                         type="button"
                         disabled={ttsLoadingId === activeGroup.id}
                         onClick={() => handleGenerateGeminiTts(activeGroup)}
                         className="ios-btn-secondary text-xs px-3 py-2"
-                        title="Synthesize & permanently cache natural multi-speaker Gemini TTS audio"
                       >
                         {ttsLoadingId === activeGroup.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
                           <Sparkles className="w-3.5 h-3.5" />
                         )}
-                        <span>HD TTS</span>
+                        <span>Preload HD</span>
                       </button>
                     )}
                   </div>
 
-                  {studyMode && (
+                  {(studyMode || Boolean(submittedResult)) && (
                     <button
                       type="button"
                       onClick={() => setShowTranscript((t) => !t)}
@@ -412,7 +828,7 @@ export default function LrSimulator({
                   )}
                 </div>
 
-                {studyMode && showTranscript && (
+                {(studyMode || Boolean(submittedResult)) && showTranscript && (
                   <pre className="text-xs font-sans whitespace-pre-wrap bg-[#F2F2F7] dark:bg-[#2C2C2E] p-3.5 rounded-xl text-slate-700 dark:text-slate-200 leading-relaxed">
                     {activeGroup.audioScript}
                   </pre>
@@ -420,7 +836,6 @@ export default function LrSimulator({
               </div>
             )}
 
-            {/* Part 1 SVG Workplace Photograph */}
             {activeGroup.svgScene && (
               <div className="ios-card p-3 overflow-hidden">
                 <div
@@ -430,7 +845,6 @@ export default function LrSimulator({
               </div>
             )}
 
-            {/* Part 3 / 4 Visual Graphic Schedule/Table */}
             {activeGroup.visualGraphic && (
               <div className="ios-card p-4 space-y-2.5">
                 <div className="font-bold text-sm text-[#007AFF]">
@@ -463,7 +877,6 @@ export default function LrSimulator({
               </div>
             )}
 
-            {/* Part 6 & Part 7 Passages */}
             {activeGroup.passages?.map((doc, dIdx) => (
               <div key={dIdx} className="ios-card p-5 space-y-2.5">
                 <div className="text-xs font-bold uppercase tracking-wider text-[#007AFF]">
@@ -482,7 +895,7 @@ export default function LrSimulator({
           </div>
         )}
 
-        {/* Right / Bottom Questions Column */}
+        {/* Questions Column */}
         <div
           className={`space-y-4 ${
             hasPassages && mobileP7Tab === 'passage' ? 'hidden md:block' : ''
@@ -490,9 +903,12 @@ export default function LrSimulator({
         >
           {activeGroup.questions.map((q) => {
             const userChoice = answers[q.id];
-            const showFeedback = (studyMode && userChoice !== undefined) || Boolean(submittedResult);
+            const isRevealed = Boolean(revealedIds[q.id]);
+            const showFeedback =
+              (studyMode && (userChoice !== undefined || isRevealed)) || Boolean(submittedResult);
             const hideBlindListeningText =
-              !studyMode && !submittedResult && (q.part === 1 || q.part === 2);
+              !studyMode && !submittedResult && !isRevealed && (q.part === 1 || q.part === 2);
+            const correctOptionText = q.choices[q.correctIndex] || '';
 
             return (
               <div key={q.id} className="ios-card p-5 space-y-3.5">
@@ -501,20 +917,37 @@ export default function LrSimulator({
                     <span className="inline-block px-2 py-0.5 rounded-md bg-[#007AFF]/12 text-[#007AFF] text-xs font-bold tabular-nums mr-2">
                       Q{q.questionNumber}
                     </span>
-                    {q.part === 2 && !studyMode && !submittedResult
+                    {q.part === 2 && !studyMode && !submittedResult && !isRevealed
                       ? 'Select the best response to the spoken question.'
                       : q.stem}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setFlagged((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
-                    className={`p-2 rounded-lg transition ${
-                      flagged[q.id] ? 'text-[#FF9500] bg-[#FF9500]/15' : 'text-slate-400'
-                    }`}
-                    title="Flag for review"
-                  >
-                    <Flag className="w-4 h-4" />
-                  </button>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {studyMode && !showFeedback && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedIds((prev) => ({ ...prev, [q.id]: true }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#767680]/12 dark:bg-[#2C2C2E] text-xs font-semibold text-[#007AFF]"
+                        title="Reveal the single correct answer & explanation"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Show Answer</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setFlagged((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
+                      className={`p-2 rounded-lg transition ${
+                        flagged[q.id] ? 'text-[#FF9500] bg-[#FF9500]/15' : 'text-slate-400'
+                      }`}
+                      title="Flag for review"
+                    >
+                      <Flag className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
@@ -527,9 +960,11 @@ export default function LrSimulator({
                       'border-black/10 dark:border-white/10 hover:bg-black/[0.02] dark:hover:bg-white/[0.03]';
                     if (showFeedback) {
                       if (isCorrect) {
-                        style = 'border-[#34C759] bg-[#34C759]/12 text-[#248A3D] dark:text-[#30D158]';
+                        style =
+                          'border-[#34C759] bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158] font-bold';
                       } else if (selected) {
-                        style = 'border-[#FF3B30] bg-[#FF3B30]/12 text-[#D70015] dark:text-[#FF453A]';
+                        style =
+                          'border-[#FF3B30] bg-[#FF3B30]/12 text-[#D70015] dark:text-[#FF453A]';
                       }
                     } else if (selected) {
                       style = 'border-[#007AFF] bg-[#007AFF]/12 text-[#007AFF]';
@@ -544,16 +979,32 @@ export default function LrSimulator({
                         className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl border text-left text-sm font-medium transition flex items-center justify-between gap-2 ${style}`}
                       >
                         <span>{hideBlindListeningText ? `Option ${letter}` : choice}</span>
-                        {showFeedback && isCorrect && <CheckCircle2 className="w-4 h-4 shrink-0 text-[#34C759]" />}
-                        {showFeedback && selected && !isCorrect && <XCircle className="w-4 h-4 shrink-0 text-[#FF3B30]" />}
+                        {showFeedback && isCorrect && (
+                          <CheckCircle2 className="w-4 h-4 shrink-0 text-[#34C759]" />
+                        )}
+                        {showFeedback && selected && !isCorrect && (
+                          <XCircle className="w-4 h-4 shrink-0 text-[#FF3B30]" />
+                        )}
                       </button>
                     );
                   })}
                 </div>
 
+                {/* EXPLICIT CORRECT ANSWER CALLOUT + BILINGUAL EXPLANATION */}
                 {showFeedback && (
-                  <div className="p-3.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] text-xs space-y-1.5">
-                    <div className="font-bold text-[#007AFF]">{q.grammarTag}</div>
+                  <div className="p-3.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] text-xs space-y-2">
+                    <div className="p-2.5 rounded-lg bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158] font-bold text-xs sm:text-sm flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-[#34C759]" />
+                      <span>Correct Answer: {correctOptionText}</span>
+                    </div>
+
+                    {userChoice !== undefined && userChoice !== q.correctIndex && (
+                      <div className="text-[#FF3B30] font-semibold">
+                        ✗ Your Selection: {q.choices[userChoice]}
+                      </div>
+                    )}
+
+                    <div className="font-bold text-[#007AFF] pt-0.5">{q.grammarTag}</div>
                     <p className="text-slate-700 dark:text-slate-200">
                       <strong>🇮🇹 IT:</strong> {q.explanationIt}
                     </p>
@@ -586,21 +1037,39 @@ export default function LrSimulator({
           >
             Previous
           </button>
-          <button
-            type="button"
-            disabled={groupIdx + 1 >= groups.length}
-            onClick={() => {
-              stopAllSpeech();
-              setGroupIdx((i) => Math.min(groups.length - 1, i + 1));
-              setMobileP7Tab('passage');
-            }}
-            className="ios-btn-primary text-sm"
-          >
-            Next Stimulus
-          </button>
+          {groupIdx + 1 < groups.length ? (
+            <button
+              type="button"
+              onClick={() => {
+                stopAllSpeech();
+                setGroupIdx((i) => Math.min(groups.length - 1, i + 1));
+                setMobileP7Tab('passage');
+              }}
+              className="ios-btn-primary text-sm"
+            >
+              Next Stimulus
+            </button>
+          ) : !submittedResult ? (
+            <button
+              type="button"
+              onClick={handleFinishTest}
+              className="ios-btn-primary bg-[#34C759] hover:bg-[#28A745] text-sm"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Finish Test &amp; Score</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setInspectingStimulus(false)}
+              className="ios-btn-primary text-sm"
+            >
+              Back to Results &amp; Chart
+            </button>
+          )}
         </div>
 
-        {initialMode === 'drill' && (
+        {config.mode === 'drill' && (
           <button
             type="button"
             disabled={generatingDrill}
@@ -616,6 +1085,8 @@ export default function LrSimulator({
           </button>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

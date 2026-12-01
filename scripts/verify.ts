@@ -9,11 +9,18 @@ import {
   listSpeakingTasks,
   listWritingTasks,
   listTengQuestions,
+  recordExamAttempt,
+  getTestAttemptSummaries,
+  getTestSummary,
   saveCachedEvaluation,
   getCachedEvaluation,
   upsertSrsMistake,
   listSrsMistakes,
+  upsertSessionCheckpoint,
+  getSessionCheckpoint,
+  deleteSessionCheckpoint,
 } from '../src/server/db';
+import { assembleLrTest } from '../src/server/banks/lrPacks';
 import { ensureLocalHttpsCerts } from '../src/server/certs';
 import {
   calculateScaledSectionLr,
@@ -43,6 +50,7 @@ assert.equal(settings.ultraBudgetModel, 'gemini-3.8-flash');
 assert.equal(settings.coachModel, 'gemini-3.5-flash-lite');
 assert.equal(settings.coachThinking, 'minimal');
 assert.equal(settings.ttsModel, 'gemini-3.8-flash-lite-tts');
+assert.equal(settings.examDeadline, '2026-12-11');
 
 const lrGroups = listLrGroups();
 const coveredParts = new Set(lrGroups.map((g) => g.part));
@@ -173,7 +181,141 @@ upsertSrsMistake({
 });
 assert.ok(listSrsMistakes().length >= 1);
 
+// 6. 10 Distinct Tests per Category, Practice Studio Isolation & Attempt Summaries Verification
+for (let t = 1; t <= 10; t++) {
+  const spkTest = listSpeakingTasks(t);
+  assert.equal(spkTest.length, 11, `Speaking Test ${t} must provide 11 tasks`);
+
+  const wrtTest = listWritingTasks(t);
+  assert.equal(wrtTest.length, 8, `Writing Test ${t} must provide 8 tasks`);
+  for (const w of wrtTest) {
+    assert.ok(!/â€|â€™|â€”|â‰¥/.test(w.title + w.promptText), `Writing Test ${t} Q${w.questionNumber} must not contain mojibake`);
+  }
+
+  const tengTest = listTengQuestions(t);
+  assert.equal(tengTest.length, 30, `TENG Test ${t} must provide 30 questions`);
+
+  const lrMock = assembleLrTest(lrGroups, { testNumber: t, fullMock: true });
+  const mockQCount = lrMock.flatMap((g) => g.questions).length;
+  assert.equal(mockQCount, 200, `L&R Mock Test ${t} must assemble 200 questions`);
+
+  const lrMini = assembleLrTest(lrGroups, { testNumber: t, preset: 'mini25' });
+  const miniQCount = lrMini.flatMap((g) => g.questions).length;
+  assert.equal(miniQCount, 25, `L&R Mini Test ${t} must assemble 25 questions`);
+
+  const lrListenMini = assembleLrTest(lrGroups, { testNumber: t, preset: 'listening_mini' });
+  assert.equal(lrListenMini.flatMap((g) => g.questions).length, 25, `Listening Mini ${t} must have 25 Q`);
+
+  const lrReadMini = assembleLrTest(lrGroups, { testNumber: t, preset: 'reading_mini' });
+  assert.equal(lrReadMini.flatMap((g) => g.questions).length, 25, `Reading Mini ${t} must have 25 Q`);
+}
+
+// Strict uniqueness assertions: Test 1 vs Test 2 vs Test 3 vs Practice
+const lrMini1 = assembleLrTest(lrGroups, { testNumber: 1, preset: 'mini25' });
+const lrMini2 = assembleLrTest(lrGroups, { testNumber: 2, preset: 'mini25' });
+const lrMini3 = assembleLrTest(lrGroups, { testNumber: 3, preset: 'mini25' });
+assert.notEqual(lrMini1[0].audioScript, lrMini2[0].audioScript, 'L&R Mini Test 1 & Test 2 Part 1 must differ');
+assert.notEqual(lrMini2[0].audioScript, lrMini3[0].audioScript, 'L&R Mini Test 2 & Test 3 Part 1 must differ');
+assert.notEqual(
+  lrMini1.find((g) => g.part === 5)?.questions[0].stem,
+  lrMini2.find((g) => g.part === 5)?.questions[0].stem,
+  'L&R Mini Test 1 & Test 2 Part 5 must differ'
+);
+assert.notEqual(
+  lrMini1.find((g) => g.part === 7)?.passages?.[0].body,
+  lrMini2.find((g) => g.part === 7)?.passages?.[0].body,
+  'L&R Mini Test 1 & Test 2 Part 7 must differ'
+);
+
+const spk1 = listSpeakingTasks(1);
+const spk2 = listSpeakingTasks(2);
+const spk3 = listSpeakingTasks(3);
+const spkPractice = listSpeakingTasks(1, 'practice');
+for (let i = 0; i < 11; i++) {
+  const a = spk1[i];
+  const b = spk2[i];
+  const c = spk3[i];
+  const p = spkPractice[i];
+  if (a.readAloudText) {
+    assert.notEqual(a.readAloudText, b.readAloudText, `Speaking Q${i + 1} T1 vs T2 must differ`);
+    assert.notEqual(b.readAloudText, c.readAloudText, `Speaking Q${i + 1} T2 vs T3 must differ`);
+    assert.notEqual(a.readAloudText, p.readAloudText, `Speaking Q${i + 1} T1 vs Practice must differ`);
+  }
+  if (a.svgScene) {
+    assert.notEqual(a.svgScene, b.svgScene, `Speaking Q${i + 1} SVG T1 vs T2 must differ`);
+    assert.notEqual(b.svgScene, c.svgScene, `Speaking Q${i + 1} SVG T2 vs T3 must differ`);
+  }
+  if (a.audioPromptScript) {
+    assert.notEqual(a.audioPromptScript, b.audioPromptScript, `Speaking Q${i + 1} audio T1 vs T2 must differ`);
+    assert.notEqual(b.audioPromptScript, c.audioPromptScript, `Speaking Q${i + 1} audio T2 vs T3 must differ`);
+    assert.notEqual(a.audioPromptScript, p.audioPromptScript, `Speaking Q${i + 1} audio T1 vs Practice must differ`);
+  }
+}
+
+const wrt1 = listWritingTasks(1);
+const wrt2 = listWritingTasks(2);
+const wrt3 = listWritingTasks(3);
+const wrt4 = listWritingTasks(4);
+const wrtPractice = listWritingTasks(1, 'practice');
+assert.notDeepEqual(wrt1[0].mandatoryWords, wrt2[0].mandatoryWords, 'Writing Q1 words T1 vs T2 must differ');
+assert.notDeepEqual(wrt2[0].mandatoryWords, wrt3[0].mandatoryWords, 'Writing Q1 words T2 vs T3 must differ');
+assert.notEqual(wrt2[5].sourceEmail?.subject, wrt4[5].sourceEmail?.subject, 'Writing Q6 email T2 vs T4 must differ');
+assert.notEqual(wrt1[7].promptText, wrt2[7].promptText, 'Writing Q8 essay T1 vs T2 must differ');
+assert.notEqual(wrt1[7].promptText, wrtPractice[7].promptText, 'Writing Q8 essay T1 vs Practice must differ');
+
+const teng1 = listTengQuestions(1);
+const teng2 = listTengQuestions(2);
+const teng3 = listTengQuestions(3);
+assert.notEqual(teng1[0].stem, teng2[0].stem, 'TENG Test 1 & Test 2 Q1 must differ');
+assert.notEqual(teng2[0].stem, teng3[0].stem, 'TENG Test 2 & Test 3 Q1 must differ');
+assert.notEqual(teng2[29].stem, teng3[29].stem, 'TENG Test 2 & Test 3 Q30 must differ');
+
+// Checkpoint round-trip verification
+upsertSessionCheckpoint({
+  sessionKey: 'verify-cp-1',
+  moduleKind: 'writing',
+  label: 'Verify Writing CP',
+  state: { routeMeta: { mode: 'mock', testNumber: 3, qNum: 6 }, taskIdx: 5 },
+});
+const cpLoaded = getSessionCheckpoint('verify-cp-1');
+assert.equal((cpLoaded?.state?.routeMeta as { testNumber?: number })?.testNumber, 3);
+deleteSessionCheckpoint('verify-cp-1');
+
+// 7. Test Attempt Summary Verification
+recordExamAttempt({
+  id: 'verify-attempt-lr1',
+  examType: 'lr_mock',
+  partKey: 'LR_MOCK_TEST_1',
+  rawScore: 175,
+  maxRawScore: 200,
+  scaledScore: 840,
+  maxScaledScore: 990,
+  listeningScaled: 430,
+  readingScaled: 410,
+});
+recordExamAttempt({
+  id: 'verify-attempt-teng2',
+  examType: 'teng',
+  partKey: 'TENG_TEST_2',
+  rawScore: 27,
+  maxRawScore: 30,
+  scaledScore: 27,
+  maxScaledScore: 30,
+});
+
+const summaries = getTestAttemptSummaries();
+assert.ok(summaries['LR_MOCK_TEST_1'], 'LR_MOCK_TEST_1 summary must exist');
+assert.equal(summaries['LR_MOCK_TEST_1'].bestScore, 840);
+assert.equal(summaries['LR_MOCK_TEST_1'].passed, true);
+assert.equal(summaries['LR_MOCK_TEST_1'].listeningScaled, 430);
+assert.equal(summaries['LR_MOCK_TEST_1'].readingScaled, 410);
+
+assert.ok(summaries['TENG_TEST_2'], 'TENG_TEST_2 summary must exist');
+assert.equal(summaries['TENG_TEST_2'].bestScore, 27);
+assert.equal(summaries['TENG_TEST_2'].passed, true);
+
 // Clean up verification artifacts so fresh workspace starts pristine
+db.prepare("DELETE FROM exam_attempts WHERE id IN ('verify-attempt-lr1', 'verify-attempt-teng2')").run();
 db.prepare("DELETE FROM ai_eval_cache WHERE sha256_key = 'verify-sha256-key'").run();
 db.prepare("DELETE FROM token_telemetry WHERE purpose = 'sw_evaluation_dedup_hit'").run();
 db.prepare("DELETE FROM srs_mistakes WHERE dedup_key = 'verify-srs-1'").run();

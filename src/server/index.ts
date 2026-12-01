@@ -23,7 +23,16 @@ import {
   listSrsMistakes,
   reviewSrsMistake,
   getDashboardAndTelemetry,
+  upsertSessionCheckpoint,
+  getSessionCheckpoint,
+  listActiveCheckpoints,
+  deleteSessionCheckpoint,
+  getTestAttemptSummaries,
+  getTestSummary,
+  resetAllProgress,
+  getProgressResetEpoch,
 } from './db';
+import { assembleLrTest, type AssembleLrOptions } from './banks/lrPacks';
 import { ensureLocalHttpsCerts, getLanIps } from './certs';
 import { calculateScaledSectionLr } from '../shared/etsScoring';
 import {
@@ -84,6 +93,9 @@ app.get('/api/bootstrap', (_req, res) => {
         total: srsCards.length,
         dueCount: srsCards.filter((c) => c.isDue).length,
       },
+      activeCheckpoints: listActiveCheckpoints(),
+      testSummaries: getTestAttemptSummaries(),
+      progressResetEpoch: getProgressResetEpoch(),
       network: {
         lanIps: getLanIps(),
         apiPort: PORT,
@@ -131,74 +143,85 @@ app.post('/api/settings/test-key', async (req, res) => {
   }
 });
 
-// Content Bank Endpoints
+// Fresh start: wipe all progress to Level 0 (DB is backed up first; Settings UI asks for confirmation)
+app.post('/api/progress/reset', (_req, res) => {
+  try {
+    res.json({ ok: true, ...resetAllProgress() });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Past Attempts Summary Endpoint (Queried by TestBriefingCard & 10-Test Pickers)
+app.get('/api/attempts/summary', (req, res) => {
+  const partKey = req.query.partKey ? String(req.query.partKey) : '';
+  if (!partKey) {
+    return res.json({ summaries: getTestAttemptSummaries() });
+  }
+  const summary = getTestSummary(partKey);
+  res.json({ summary });
+});
+
+// Content Bank Endpoints (Supports 10 Distinct Tests per Category, Part Drills, and Custom Slices)
 app.get('/api/bank/lr', (req, res) => {
   const part = req.query.part ? Number(req.query.part) : undefined;
-  let groups = listLrGroups(part);
+  const preset = req.query.preset as AssembleLrOptions['preset'] | undefined;
+  const partsCsv = req.query.parts ? String(req.query.parts) : undefined;
+  const targetCount = req.query.count ? Number(req.query.count) : undefined;
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  const fullMock = req.query.fullMock === '1' || preset === 'full200';
 
-  // Full 2-Hour Simulation mode ('full_mock=1') expands/clones the question bank up to 200 items if fewer are currently generated
-  if (req.query.fullMock === '1') {
-    const baseGroups = listLrGroups();
-    const targetBlueprint: Record<number, number> = {
-      1: 6,
-      2: 25,
-      3: 39,
-      4: 30,
-      5: 30,
-      6: 16,
-      7: 54,
-    };
-    const assembled: typeof groups = [];
-    let qGlobal = 1;
-
-    for (const p of [1, 2, 3, 4, 5, 6, 7] as const) {
-      const pool = baseGroups.filter((g) => g.part === p);
-      if (!pool.length) continue;
-      let collected = 0;
-      let cycle = 0;
-      while (collected < targetBlueprint[p]) {
-        const template = pool[cycle % pool.length];
-        cycle++;
-        const remaining = targetBlueprint[p] - collected;
-        const slicedQs = template.questions.slice(0, remaining).map((q) => {
-          const num = qGlobal++;
-          return {
-            ...q,
-            id: `${q.id}-mock-${num}`,
-            questionNumber: num,
-          };
-        });
-        assembled.push({
-          ...template,
-          id: `${template.id}-mock-${cycle}`,
-          questions: slicedQs,
-        });
-        collected += slicedQs.length;
-      }
-    }
-    groups = assembled;
+  let selectedParts: number[] | undefined;
+  if (partsCsv) {
+    selectedParts = partsCsv
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => n >= 1 && n <= 7);
   }
 
-  res.json({ groups });
+  const basePool = listLrGroups();
+  const groups = assembleLrTest(basePool, {
+    testNumber,
+    preset,
+    fullMock,
+    part,
+    parts: selectedParts,
+    count: targetCount,
+  });
+
+  res.json({ groups, testNumber });
 });
 
-app.get('/api/bank/speaking', (_req, res) => {
-  res.json({ tasks: listSpeakingTasks() });
+app.get('/api/bank/speaking', (req, res) => {
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  const mode = req.query.mode ? String(req.query.mode) : undefined;
+  res.json({ tasks: listSpeakingTasks(testNumber, mode), testNumber });
 });
 
-app.get('/api/bank/writing', (_req, res) => {
-  res.json({ tasks: listWritingTasks() });
+app.get('/api/bank/writing', (req, res) => {
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  const mode = req.query.mode ? String(req.query.mode) : undefined;
+  res.json({ tasks: listWritingTasks(testNumber, mode), testNumber });
 });
 
-app.get('/api/bank/teng', (_req, res) => {
-  res.json({ questions: listTengQuestions() });
+app.get('/api/bank/teng', (req, res) => {
+  const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
+  res.json({ questions: listTengQuestions(testNumber), testNumber });
 });
 
 // Grade & Record L&R Drill or Full 2-Hour Mock (Non-linear ETS 10-990 Scaling + Auto-SRS Mistakes)
 app.post('/api/lr/submit', (req, res) => {
   try {
-    const { mode = 'drill', answers = {}, questions = [] } = req.body as {
-      mode: 'drill' | 'mock';
+    const {
+      mode = 'drill',
+      testNumber = 1,
+      preset,
+      answers = {},
+      questions = [],
+    } = req.body as {
+      mode: 'drill' | 'mini' | 'mock';
+      testNumber?: number;
+      preset?: string;
       answers: Record<string, number>;
       questions: Array<{
         id: string;
@@ -261,11 +284,19 @@ app.post('/api/lr/submit', (req, res) => {
         ? listeningScaled + readingScaled
         : (listeningScaled ?? readingScaled ?? 10) * 2;
 
+    const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+    const partKey =
+      mode === 'mock'
+        ? `LR_MOCK_TEST_${tNum}`
+        : mode === 'mini' || preset === 'mini25' || preset === 'mini50'
+        ? `LR_MINI_TEST_${tNum}`
+        : `LR_DRILL_${questions.length}`;
+
     const attemptId = crypto.randomUUID();
     recordExamAttempt({
       id: attemptId,
       examType: mode === 'mock' ? 'lr_mock' : 'lr_drill',
-      partKey: mode === 'mock' ? 'LR_FULL' : `LR_DRILL_${questions.length}`,
+      partKey,
       rawScore: lCorrect + rCorrect,
       maxRawScore: questions.length,
       scaledScore: totalScaled,
@@ -277,6 +308,7 @@ app.post('/api/lr/submit', (req, res) => {
     res.json({
       ok: true,
       attemptId,
+      partKey,
       listeningCorrect: lCorrect,
       listeningTotal: lTotal,
       listeningScaled,
@@ -292,18 +324,83 @@ app.post('/api/lr/submit', (req, res) => {
 
 // Submit Polimi TENG Sprint (30 Q / 15 min, Pass >= 24/30)
 app.post('/api/teng/submit', (req, res) => {
-  const { rawCorrect = 0, total = 30 } = req.body || {};
+  const { rawCorrect = 0, total = 30, testNumber = 1 } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = `TENG_TEST_${tNum}`;
   recordPartAccuracy('TENG', Number(rawCorrect), Number(total));
   recordExamAttempt({
     id: crypto.randomUUID(),
     examType: 'teng',
-    partKey: 'TENG_SPRINT',
+    partKey,
     rawScore: Number(rawCorrect),
     maxRawScore: Number(total),
     scaledScore: Number(rawCorrect),
     maxScaledScore: Number(total),
   });
-  res.json({ ok: true, passedOfa: Number(rawCorrect) >= 24 });
+  res.json({ ok: true, partKey, passedOfa: Number(rawCorrect) >= 24 });
+});
+
+// Submit Speaking Exam Mock or Mini (Composite 0-200 Scaled)
+app.post('/api/speaking/submit', (req, res) => {
+  const { mode = 'mock', testNumber = 1, scaledScore = 0, rawScore = 0, maxRawScore = 33 } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = mode === 'mock' ? `SPK_MOCK_TEST_${tNum}` : `SPK_MINI_TEST_${tNum}`;
+  recordExamAttempt({
+    id: crypto.randomUUID(),
+    examType: 'speaking',
+    partKey,
+    rawScore: Number(rawScore),
+    maxRawScore: Number(maxRawScore),
+    scaledScore: Number(scaledScore),
+    maxScaledScore: 200,
+  });
+  res.json({ ok: true, partKey });
+});
+
+// Submit Writing Exam Mock or Mini (Composite 0-200 Scaled)
+app.post('/api/writing/submit', (req, res) => {
+  const { mode = 'mock', testNumber = 1, scaledScore = 0, rawScore = 0, maxRawScore = 28 } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = mode === 'mock' ? `WRT_MOCK_TEST_${tNum}` : `WRT_MINI_TEST_${tNum}`;
+  recordExamAttempt({
+    id: crypto.randomUUID(),
+    examType: 'writing',
+    partKey,
+    rawScore: Number(rawScore),
+    maxRawScore: Number(maxRawScore),
+    scaledScore: Number(scaledScore),
+    maxScaledScore: 200,
+  });
+  res.json({ ok: true, partKey });
+});
+
+// Submit Complete 4-Skills Exam (L&R + Speaking + Writing + TENG)
+app.post('/api/complete/submit', (req, res) => {
+  const {
+    testNumber = 1,
+    lrScore = 0,
+    listeningScaled = null,
+    readingScaled = null,
+    speakingScore = 0,
+    writingScore = 0,
+    tengScore = 0,
+  } = req.body || {};
+  const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+  const partKey = `FULL_COMPLETE_TEST_${tNum}`;
+  const combinedScaled = Number(lrScore) + Number(speakingScore) + Number(writingScore);
+  recordExamAttempt({
+    id: crypto.randomUUID(),
+    examType: 'complete_full',
+    partKey,
+    rawScore: Number(tengScore),
+    maxRawScore: 30,
+    scaledScore: combinedScaled,
+    maxScaledScore: 1390,
+    listeningScaled: listeningScaled !== null ? Number(listeningScaled) : null,
+    readingScaled: readingScaled !== null ? Number(readingScaled) : null,
+    metadata: { speakingScore, writingScore, tengScore, lrScore },
+  });
+  res.json({ ok: true, partKey, combinedScaled });
 });
 
 // 4-Stage Multi-Agent Speaking Evaluation Endpoint
@@ -361,7 +458,7 @@ app.post('/api/evaluate/speaking', async (req, res) => {
 app.post('/api/evaluate/writing', async (req, res) => {
   try {
     const { taskId, text = '', isFullMock = false } = req.body || {};
-    const task = listWritingTasks().find((t) => t.id === taskId);
+    const task = listWritingTasks().find((t) => t.id === taskId) || listWritingTasks(1, 'practice').find((t) => t.id === taskId);
     if (!task) {
       return res.status(404).json({ error: 'Writing task not found.' });
     }
@@ -432,6 +529,32 @@ app.post('/api/srs/:id/review', (req, res) => {
   const rating = req.body?.rating || 'good';
   reviewSrsMistake(Number(req.params.id), rating);
   res.json({ ok: true, cards: listSrsMistakes() });
+});
+
+// Mid-Exam Auto-Save & Resume Checkpoints (SQLite synced across iPhone & Desktop)
+app.get('/api/checkpoints/:key', (req, res) => {
+  const cp = getSessionCheckpoint(req.params.key);
+  res.json({ checkpoint: cp });
+});
+
+app.put('/api/checkpoints/:key', (req, res) => {
+  try {
+    const { moduleKind = 'lr', label = 'In-Progress Session', state = {} } = req.body || {};
+    upsertSessionCheckpoint({
+      sessionKey: req.params.key,
+      moduleKind,
+      label: String(label),
+      state,
+    });
+    res.json({ ok: true });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/checkpoints/:key', (req, res) => {
+  deleteSessionCheckpoint(req.params.key);
+  res.json({ ok: true, activeCheckpoints: listActiveCheckpoints() });
 });
 
 // Serve built PWA static bundle in production mode

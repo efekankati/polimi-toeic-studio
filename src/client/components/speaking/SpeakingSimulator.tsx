@@ -15,7 +15,7 @@ import type {
   SpeakingTaskSpec,
   MultiAgentEvaluation,
 } from '../../../shared/types';
-import { clientApi } from '../../utils/api';
+import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import {
   SafariAudioRecorder,
   type RecordedAudioResult,
@@ -24,10 +24,23 @@ import {
   stopAllSpeech,
   unlockSafariAudio,
 } from '../../utils/safariAudio';
+import {
+  getSpeakingTaskWeight,
+  rubricToScaled200,
+} from '../../../shared/etsScoring';
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
+import TestBriefingCard from '../common/TestBriefingCard';
+
+const SCHEDULE_REFERENCE_ANSWERS: Record<number, string> = {
+  8: 'The first keynote lecture is "Grid-Scale Battery Storage" by Dr. Hannah Lindqvist from 10:00 to 11:15 A.M. in Auditorium A.',
+  9: 'No—although the time (11:30–12:45) is unchanged, Prof. Matteo Ferri’s Urban Micro-Mobility workshop was moved from Room B-101 to Room B-204 due to AV upgrades.',
+  10: 'There are two workshops: (1) 11:30–12:45, "Urban Micro-Mobility Design" with Prof. Matteo Ferri in Room B-204 (relocated from B-101); and (2) 16:00–17:15, "Hydrogen Fuel-Cell Testing" with Dr. Kenji Sato in Lab C-12.',
+};
 
 interface Props {
-  mode: 'practice' | 'mock';
+  mode: 'practice' | 'mini' | 'mock';
+  testNumber?: number;
+  skipBriefing?: boolean;
   initialQuestionNumber?: number;
   settings: AppSettings;
   onBack: () => void;
@@ -38,6 +51,8 @@ type SimPhase = 'idle' | 'reading_schedule' | 'playing_prompt' | 'prep' | 'recor
 
 export default function SpeakingSimulator({
   mode,
+  testNumber = 1,
+  skipBriefing = false,
   initialQuestionNumber = 1,
   settings,
   onBack,
@@ -53,16 +68,54 @@ export default function SpeakingSimulator({
 
   const [grading, setGrading] = useState(false);
   const [evaluation, setEvaluation] = useState<MultiAgentEvaluation | null>(null);
+  const [sessionEvals, setSessionEvals] = useState<Record<string, MultiAgentEvaluation>>({});
+  const [showRefAnswer, setShowRefAnswer] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [inBriefing, setInBriefing] = useState(!skipBriefing);
+  const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [activeCheckpointData, setActiveCheckpointData] = useState<{
+    label: string;
+    updatedAt: string;
+  } | null>(null);
 
   const recorderRef = useRef<SafariAudioRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sequenceGenRef = useRef(0);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const sessionKey =
+    mode === 'mock'
+      ? `speaking_mock_t${testNumber}`
+      : mode === 'mini'
+      ? `speaking_mini_t${testNumber}`
+      : 'speaking_practice';
+  const partKey = mode === 'mock' ? `SPK_MOCK_TEST_${testNumber}` : `SPK_MINI_TEST_${testNumber}`;
 
   useEffect(() => {
-    clientApi.getSpeakingBank().then((res) => {
-      const list = res.tasks || [];
+    Promise.all([
+      clientApi.getSpeakingBank(testNumber, mode),
+      clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
+      mode !== 'practice'
+        ? clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null }))
+        : Promise.resolve({ summary: null }),
+    ]).then(([res, cpRes, sumRes]) => {
+      const rawList = res.tasks || [];
+      const list =
+        mode === 'mini'
+          ? rawList.filter((t) => [1, 3, 6, 9, 11].includes(t.questionNumber))
+          : rawList;
       setTasks(list);
-      const foundIdx = list.findIndex((t) => t.questionNumber === initialQuestionNumber);
+      if (sumRes.summary) {
+        setPastSummary(sumRes.summary);
+      }
+      const savedQNum = cpRes.checkpoint?.state?.qNum as number | undefined;
+      if (cpRes.checkpoint) {
+        setActiveCheckpointData({
+          label: cpRes.checkpoint.label || 'In-Progress Speaking Session',
+          updatedAt: cpRes.checkpoint.updatedAt || '',
+        });
+      }
+      const targetQ = savedQNum || initialQuestionNumber;
+      const foundIdx = list.findIndex((t) => t.questionNumber === targetQ);
       if (foundIdx >= 0) setTaskIdx(foundIdx);
     });
     return () => {
@@ -70,7 +123,7 @@ export default function SpeakingSimulator({
       stopAllSpeech();
       recorderRef.current?.cancel();
     };
-  }, [initialQuestionNumber]);
+  }, [initialQuestionNumber, sessionKey, mode, testNumber, partKey]);
 
   const activeTask = tasks[taskIdx];
 
@@ -96,9 +149,20 @@ export default function SpeakingSimulator({
     }, 1000);
   }
 
+  useEffect(() => {
+    if (evaluation) {
+      setTimeout(() => {
+        resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    }
+  }, [evaluation]);
+
   async function startAutomatedEtsSequence() {
     if (!activeTask) return;
+    const gen = ++sequenceGenRef.current;
     unlockSafariAudio();
+    stopAllTimers();
+    stopAllSpeech();
     setErrorMsg('');
     setEvaluation(null);
     if (recording?.objectUrl) {
@@ -112,35 +176,47 @@ export default function SpeakingSimulator({
       await new Promise<void>((resolve) => {
         runCountdown(activeTask.infoReadSeconds!, resolve);
       });
+      if (sequenceGenRef.current !== gen) return;
     }
 
-    // Step 2: Spoken Prompt Playback (Played TWICE on Q10 per official ETS rules!)
+    // Step 2: Spoken Prompt Playback (HD TTS if API key is configured, played TWICE on Q10)
     if (activeTask.audioPromptScript) {
       setPhase('playing_prompt');
       await playPromptOrScript({
         script: activeTask.audioPromptScript,
         accent: activeTask.accent || 'US',
         repeatCount: activeTask.playPromptTwice ? 2 : 1,
+        useHdTts: settings.hasApiKey,
       });
+      if (sequenceGenRef.current !== gen) return;
     }
 
     // Step 3: Preparation Countdown
     setPhase('prep');
     runCountdown(activeTask.prepSeconds, () => {
+      if (sequenceGenRef.current !== gen) return;
       beginRecordingWindow();
     });
   }
 
   async function beginRecordingWindow() {
     if (!activeTask) return;
+    // Cancel any running prompt TTS, audio cue, countdown, or previous recorder immediately
+    sequenceGenRef.current++;
     stopAllTimers();
-    playExamBeep(880, 0.2);
+    stopAllSpeech();
+    if (recorderRef.current) {
+      recorderRef.current.cancel();
+      recorderRef.current = null;
+    }
+    setErrorMsg('');
 
     try {
       const rec = new SafariAudioRecorder();
       recorderRef.current = rec;
       await rec.start((bars) => setWaveform(bars));
       setPhase('recording');
+      playExamBeep(880, 0.14);
 
       runCountdown(activeTask.speakSeconds, () => {
         finishRecordingWindow();
@@ -181,6 +257,7 @@ export default function SpeakingSimulator({
         isFullMock: mode === 'mock',
       });
       setEvaluation(res.evaluation);
+      setSessionEvals((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
       onAttemptSaved();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Evaluation failed.');
@@ -193,8 +270,107 @@ export default function SpeakingSimulator({
     return <div className="py-16 text-center text-slate-500">Loading Speaking Studio...</div>;
   }
 
+  // Pre-Test Briefing / Starter Page
+  if (inBriefing) {
+    const isMock = mode === 'mock';
+    const isPractice = mode === 'practice';
+    return (
+      <TestBriefingCard
+        title={
+          isPractice
+            ? `Speaking Studio • Starting at Q${activeTask.questionNumber}`
+            : isMock
+            ? `TOEIC Speaking Mock Exam • Test ${testNumber}`
+            : `Speaking Express Mini-Test • Test ${testNumber}`
+        }
+        categoryLabel={
+          isPractice
+            ? 'Guided Speaking Practice Studio'
+            : isMock
+            ? 'Official 11-Task ETS Speaking Simulation'
+            : 'Express 5-Task Speaking Mini-Test'
+        }
+        testNumber={testNumber}
+        partKey={partKey}
+        durationMinutes={isPractice ? 5 : isMock ? 20 : 8}
+        questionCount={tasks.length}
+        benchmarkTarget={{
+          label: 'Polimi S&W Target',
+          scoreRequirement: '160 / 200',
+        }}
+        partsOverview={
+          isMock
+            ? [
+                { name: 'Q1–Q2 Read a Text Aloud', detail: '45s prep / 45s speak (0–3)' },
+                { name: 'Q3–Q4 Describe a Picture', detail: '45s prep / 30s speak (0–3)' },
+                { name: 'Q5–Q7 Respond to Questions', detail: '3s prep / 15–30s speak (0–3)' },
+                { name: 'Q8–Q10 Schedule Information', detail: '45s read + 15–30s speak (0–3)' },
+                { name: 'Q11 Express an Opinion', detail: '45s prep / 60s speak (High Wt 0–5)' },
+              ]
+            : [
+                {
+                  name: '5 Core Speaking Tasks',
+                  detail: 'Q1 Read, Q3 Picture, Q6 Q&A, Q9 Schedule, Q11 Opinion',
+                },
+                { name: 'Composite ETS Scaling', detail: '0–200 Scaled Score' },
+              ]
+        }
+        instructions={[
+          'Microphone recording starts automatically after the preparation countdown beep.',
+          'Schedule task Q10 audio prompt is played twice per official ETS rules.',
+          'Each response is evaluated across Pronunciation, Intonation, Grammar, and Coherence.',
+        ]}
+        summary={pastSummary}
+        activeCheckpoint={activeCheckpointData}
+        onStart={() => setInBriefing(false)}
+        onResumeCheckpoint={() => {
+          setInBriefing(false);
+        }}
+        onBack={onBack}
+      />
+    );
+  }
+
+  const completedEvals = Object.values(sessionEvals);
+  const compositeScore200 = completedEvals.length
+    ? rubricToScaled200(
+        completedEvals.map((ev) => ({
+          rubricScore: ev.stage2.finalRubricScore,
+          maxRubricScore: ev.stage2.maxRubricScore,
+          weight: getSpeakingTaskWeight(ev.questionNumber),
+        }))
+      )
+    : null;
+
   return (
     <div className="max-w-3xl mx-auto space-y-5">
+      {mode !== 'practice' && completedEvals.length > 0 && (
+        <div className="ios-card p-4 bg-[#007AFF]/[0.06] border-[#007AFF]/25 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs sm:text-sm font-semibold">
+            {mode === 'mini' ? 'Speaking 5-Task Mini-Test' : 'Full 11-Task Speaking Mock'}:{' '}
+            <strong>
+              {completedEvals.length}/{tasks.length} tasks graded
+            </strong>{' '}
+            • Running Composite Score:{' '}
+            <strong className="text-[#007AFF] tabular-nums">{compositeScore200}/200</strong>
+          </div>
+          {taskIdx + 1 < tasks.length && (
+            <button
+              type="button"
+              onClick={() => {
+                setTaskIdx((i) => i + 1);
+                setPhase('idle');
+                setRecording(null);
+                setEvaluation(null);
+                setShowRefAnswer(false);
+              }}
+              className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
+            >
+              Next Task →
+            </button>
+          )}
+        </div>
+      )}
       {/* Header & Task Picker */}
       <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -235,6 +411,13 @@ export default function SpeakingSimulator({
                 setRecording(null);
                 setEvaluation(null);
                 setErrorMsg('');
+                clientApi
+                  .saveCheckpoint(sessionKey, {
+                    moduleKind: 'speaking',
+                    label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Studio'} (Up to Q${t.questionNumber}/11)`,
+                    state: { routeMeta: { mode, testNumber, qNum: t.questionNumber }, qNum: t.questionNumber },
+                  })
+                  .catch(() => {});
               }}
               className={`w-7 h-7 rounded-lg text-xs font-bold tabular-nums transition ${
                 idx === taskIdx
@@ -242,7 +425,7 @@ export default function SpeakingSimulator({
                   : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300'
               }`}
             >
-              {t.questionNumber}
+              {idx + 1}
             </button>
           ))}
         </div>
@@ -254,20 +437,28 @@ export default function SpeakingSimulator({
           <p className="text-sm sm:text-[15px] font-medium text-slate-700 dark:text-slate-200 leading-relaxed">
             {activeTask.promptText}
           </p>
-          {activeTask.audioPromptScript && (
+          {(activeTask.audioPromptScript || activeTask.readAloudText) && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                unlockSafariAudio();
                 playPromptOrScript({
-                  script: activeTask.audioPromptScript!,
+                  script: (activeTask.audioPromptScript || activeTask.readAloudText)!,
                   accent: activeTask.accent || 'US',
                   repeatCount: activeTask.playPromptTwice ? 2 : 1,
-                })
-              }
+                  useHdTts: settings.hasApiKey,
+                });
+              }}
               className="ios-btn-secondary px-3 py-1.5 min-h-[36px] text-xs shrink-0"
             >
               <Volume2 className="w-4 h-4" />
-              <span>{activeTask.playPromptTwice ? 'Play 2×' : 'Listen'}</span>
+              <span>
+                {activeTask.playPromptTwice
+                  ? 'Listen 2× (HD)'
+                  : settings.hasApiKey
+                  ? 'Listen (HD TTS)'
+                  : 'Listen'}
+              </span>
             </button>
           )}
         </div>
@@ -317,6 +508,25 @@ export default function SpeakingSimulator({
             {activeTask.scheduleTable.footerNote && (
               <div className="px-4 py-2 bg-[#FF9500]/10 text-xs font-semibold text-[#C93400] dark:text-[#FF9F0A]">
                 {activeTask.scheduleTable.footerNote}
+              </div>
+            )}
+          </div>
+        )}
+
+        {(activeTask.referenceAnswer || SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber]) && mode !== 'mock' && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowRefAnswer((v) => !v)}
+              className="text-xs font-semibold text-[#007AFF] hover:underline"
+            >
+              {showRefAnswer
+                ? 'Hide Expected Schedule Facts'
+                : 'Show Expected Schedule Facts (Answer Key)'}
+            </button>
+            {showRefAnswer && (
+              <div className="mt-2 p-3 rounded-xl bg-[#34C759]/12 text-[#248A3D] dark:text-[#30D158] text-xs font-semibold">
+                ✓ Expected Facts: {activeTask.referenceAnswer || SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber]}
               </div>
             )}
           </div>
@@ -476,16 +686,61 @@ export default function SpeakingSimulator({
         )}
       </div>
 
+      {/* Bottom Previous / Next Task Navigation */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          disabled={taskIdx === 0}
+          onClick={() => {
+            stopAllTimers();
+            stopAllSpeech();
+            recorderRef.current?.cancel();
+            setTaskIdx((i) => Math.max(0, i - 1));
+            setPhase('idle');
+            setRecording(null);
+            setEvaluation(null);
+            setShowRefAnswer(false);
+            setErrorMsg('');
+          }}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          ← Previous Task
+        </button>
+        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          Task {taskIdx + 1} of {tasks.length}
+        </span>
+        <button
+          type="button"
+          disabled={taskIdx + 1 >= tasks.length}
+          onClick={() => {
+            stopAllTimers();
+            stopAllSpeech();
+            recorderRef.current?.cancel();
+            setTaskIdx((i) => Math.min(tasks.length - 1, i + 1));
+            setPhase('idle');
+            setRecording(null);
+            setEvaluation(null);
+            setShowRefAnswer(false);
+            setErrorMsg('');
+          }}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          Next Task →
+        </button>
+      </div>
+
       {/* Multi-Agent Result Sheet */}
       {evaluation && (
-        <MultiAgentResultSheet
-          evaluation={evaluation}
-          settings={settings}
-          onRetry={() => {
-            setPhase('idle');
-            setEvaluation(null);
-          }}
-        />
+        <div ref={resultRef}>
+          <MultiAgentResultSheet
+            evaluation={evaluation}
+            settings={settings}
+            onRetry={() => {
+              setPhase('idle');
+              setEvaluation(null);
+            }}
+          />
+        </div>
       )}
     </div>
   );

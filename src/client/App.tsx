@@ -6,6 +6,7 @@ import {
   Award,
   BookMarked,
   Sliders,
+  User,
   Headphones,
   Mic,
   PenTool,
@@ -14,29 +15,77 @@ import {
 import type { LRPart } from '../shared/types';
 import { clientApi, type BootstrapResponse } from './utils/api';
 import HomeDashboard from './components/home/HomeDashboard';
-import LrSimulator from './components/lr/LrSimulator';
+import LrSimulator, { type LrLaunchConfig } from './components/lr/LrSimulator';
 import SpeakingSimulator from './components/speaking/SpeakingSimulator';
 import WritingSimulator from './components/writing/WritingSimulator';
 import TengSprintSimulator from './components/teng/TengSprintSimulator';
+import MockExamSuite from './components/mock/MockExamSuite';
+import CompleteExamSimulator from './components/mock/CompleteExamSimulator';
 import ReviewNotebook from './components/review/ReviewNotebook';
 import SettingsView from './components/settings/SettingsView';
+import ProfileView from './components/profile/ProfileView';
 
-type TabId = 'home' | 'practice' | 'mock' | 'review' | 'settings';
+type TabId = 'home' | 'practice' | 'mock' | 'review' | 'profile' | 'settings';
 
 type ActiveModule =
   | null
-  | { kind: 'lr'; mode: 'drill' | 'mock'; part?: LRPart }
-  | { kind: 'speaking'; mode: 'practice' | 'mock'; qNum?: number }
-  | { kind: 'writing'; mode: 'practice' | 'mock'; qNum?: number }
-  | { kind: 'teng' };
+  | ({ kind: 'lr' } & LrLaunchConfig)
+  | {
+      kind: 'speaking';
+      mode: 'practice' | 'mini' | 'mock';
+      qNum?: number;
+      testNumber?: number;
+      skipBriefing?: boolean;
+    }
+  | {
+      kind: 'writing';
+      mode: 'practice' | 'mini' | 'mock';
+      qNum?: number;
+      testNumber?: number;
+      skipBriefing?: boolean;
+    }
+  | { kind: 'teng'; testNumber?: number; skipBriefing?: boolean }
+  | { kind: 'complete'; testNumber: number; skipBriefing?: boolean };
 
 export default function App() {
   const [data, setData] = useState<BootstrapResponse | null>(null);
-  const [tab, setTab] = useState<TabId>('home');
-  const [activeModule, setActiveModule] = useState<ActiveModule>(null);
+  const [tab, setTab] = useState<TabId>(() => {
+    const saved = localStorage.getItem('polimi_last_tab') as TabId | null;
+    return saved || 'home';
+  });
+  const [activeModule, setActiveModule] = useState<ActiveModule>(() => {
+    try {
+      const raw = localStorage.getItem('polimi_active_module');
+      return raw ? (JSON.parse(raw) as ActiveModule) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem('polimi_last_tab', tab);
+  }, [tab]);
+
+  useEffect(() => {
+    if (activeModule) {
+      localStorage.setItem('polimi_active_module', JSON.stringify(activeModule));
+    } else {
+      localStorage.removeItem('polimi_active_module');
+    }
+  }, [activeModule]);
 
   const loadBootstrap = useCallback(async () => {
     const res = await clientApi.getBootstrap();
+    // Fresh-start support: if server progress was reset, drop remembered tab / open test in this browser
+    const epoch = String(res.progressResetEpoch || 0);
+    const seen = localStorage.getItem('polimi_reset_epoch');
+    if (seen !== epoch) {
+      localStorage.removeItem('polimi_active_module');
+      localStorage.removeItem('polimi_last_tab');
+      setActiveModule(null);
+      setTab('home');
+      localStorage.setItem('polimi_reset_epoch', epoch);
+    }
     setData(res);
   }, []);
 
@@ -70,13 +119,14 @@ export default function App() {
   const navItems: Array<{ id: TabId; label: string; icon: typeof Home; badge?: number }> = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'practice', label: 'Practice', icon: Layers },
-    { id: 'mock', label: 'Full Mock', icon: Award },
+    { id: 'mock', label: 'Tests & Mocks', icon: Award },
     {
       id: 'review',
       label: 'Review',
       icon: BookMarked,
       badge: data.srsSummary.dueCount || undefined,
     },
+    { id: 'profile', label: 'Profile', icon: User },
     { id: 'settings', label: 'Settings', icon: Sliders },
   ];
 
@@ -155,8 +205,7 @@ export default function App() {
               {activeModule ? (
                 activeModule.kind === 'lr' ? (
                   <LrSimulator
-                    initialMode={activeModule.mode}
-                    initialPart={activeModule.part}
+                    config={activeModule}
                     hasApiKey={data.settings.hasApiKey}
                     onBack={() => setActiveModule(null)}
                     onAttemptSaved={loadBootstrap}
@@ -164,6 +213,8 @@ export default function App() {
                 ) : activeModule.kind === 'speaking' ? (
                   <SpeakingSimulator
                     mode={activeModule.mode}
+                    testNumber={activeModule.testNumber}
+                    skipBriefing={activeModule.skipBriefing}
                     initialQuestionNumber={activeModule.qNum}
                     settings={data.settings}
                     onBack={() => setActiveModule(null)}
@@ -172,13 +223,25 @@ export default function App() {
                 ) : activeModule.kind === 'writing' ? (
                   <WritingSimulator
                     mode={activeModule.mode}
+                    testNumber={activeModule.testNumber}
+                    skipBriefing={activeModule.skipBriefing}
                     initialQuestionNumber={activeModule.qNum}
+                    settings={data.settings}
+                    onBack={() => setActiveModule(null)}
+                    onAttemptSaved={loadBootstrap}
+                  />
+                ) : activeModule.kind === 'complete' ? (
+                  <CompleteExamSimulator
+                    testNumber={activeModule.testNumber}
+                    skipBriefing={activeModule.skipBriefing}
                     settings={data.settings}
                     onBack={() => setActiveModule(null)}
                     onAttemptSaved={loadBootstrap}
                   />
                 ) : (
                   <TengSprintSimulator
+                    testNumber={activeModule.testNumber}
+                    skipBriefing={activeModule.skipBriefing}
                     onBack={() => setActiveModule(null)}
                     onAttemptSaved={loadBootstrap}
                   />
@@ -187,15 +250,79 @@ export default function App() {
                 <HomeDashboard
                   settings={data.settings}
                   dashboard={data.dashboard}
+                  activeCheckpoints={data.activeCheckpoints || []}
                   srsDueCount={data.srsSummary.dueCount}
-                  onLaunchLr={(mode, part) => setActiveModule({ kind: 'lr', mode, part })}
-                  onLaunchSpeaking={(qNum) =>
-                    setActiveModule({ kind: 'speaking', mode: 'practice', qNum })
+                  onResumeCheckpoint={(cp) => {
+                    if (cp.moduleKind === 'lr') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: ((cp.routeMeta?.mode as 'drill' | 'mini' | 'mock') || 'drill'),
+                        part: cp.routeMeta?.part as LRPart | undefined,
+                        preset: cp.routeMeta?.preset as LrLaunchConfig['preset'],
+                        customParts: cp.routeMeta?.customParts as number[] | undefined,
+                        customCount: cp.routeMeta?.customCount as number | undefined,
+                        durationMinutes: cp.routeMeta?.durationMinutes as number | undefined,
+                        title: cp.routeMeta?.title as string | undefined,
+                        testNumber: cp.routeMeta?.testNumber as number | undefined,
+                        skipBriefing: true,
+                      });
+                    } else if (cp.moduleKind === 'writing') {
+                      setActiveModule({
+                        kind: 'writing',
+                        mode: ((cp.routeMeta?.mode as 'practice' | 'mini' | 'mock') || 'practice'),
+                        qNum: (cp.routeMeta?.qNum as number) || 1,
+                        testNumber: cp.routeMeta?.testNumber as number | undefined,
+                        skipBriefing: true,
+                      });
+                    } else if (cp.moduleKind === 'speaking') {
+                      setActiveModule({
+                        kind: 'speaking',
+                        mode: ((cp.routeMeta?.mode as 'practice' | 'mini' | 'mock') || 'practice'),
+                        qNum: (cp.routeMeta?.qNum as number) || 1,
+                        testNumber: cp.routeMeta?.testNumber as number | undefined,
+                        skipBriefing: true,
+                      });
+                    } else {
+                      setActiveModule({
+                        kind: 'teng',
+                        testNumber: cp.routeMeta?.testNumber as number | undefined,
+                        skipBriefing: true,
+                      });
+                    }
+                  }}
+                  onDiscardCheckpoint={async (key) => {
+                    await clientApi.deleteCheckpoint(key);
+                    await loadBootstrap();
+                  }}
+                  onLaunchLr={(mode, part, testNumber = 1, preset = 'mini25') =>
+                    setActiveModule(
+                      mode === 'mock'
+                        ? {
+                            kind: 'lr',
+                            mode: 'mini',
+                            preset,
+                            testNumber,
+                            durationMinutes: 15,
+                            title: `${
+                              preset === 'listening_mini'
+                                ? 'Listening 15-Min Mini-Test'
+                                : preset === 'reading_mini'
+                                ? 'Reading 15-Min Mini-Test'
+                                : '15-Min Quick Mini-Test'
+                            } • Test ${testNumber} (25 Q)`,
+                          }
+                        : { kind: 'lr', mode, part, testNumber }
+                    )
                   }
-                  onLaunchWriting={(qNum) =>
-                    setActiveModule({ kind: 'writing', mode: 'practice', qNum })
+                  onLaunchSpeaking={(qNum, mode = 'practice', testNumber = 1) =>
+                    setActiveModule({ kind: 'speaking', mode, qNum, testNumber })
                   }
-                  onLaunchTeng={() => setActiveModule({ kind: 'teng' })}
+                  onLaunchWriting={(qNum, mode = 'practice', testNumber = 1) =>
+                    setActiveModule({ kind: 'writing', mode, qNum, testNumber })
+                  }
+                  onLaunchTeng={(testNumber = 1) =>
+                    setActiveModule({ kind: 'teng', testNumber })
+                  }
                   onOpenReview={() => setTab('review')}
                   onOpenSettings={() => setTab('settings')}
                 />
@@ -299,94 +426,96 @@ export default function App() {
                   </section>
                 </div>
               ) : tab === 'mock' ? (
-                <div className="space-y-5">
-                  <div>
-                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                      Full Timed Exam Simulations
-                    </h1>
-                    <p className="text-sm text-slate-500 mt-0.5">
-                      Strict ETS exam timing, single-play Listening audio, locked Writing emails, and Gemini 4 Hydrogen medium-thinking audit.
-                    </p>
-                  </div>
-
-                  <div className="grid md:grid-cols-2 gap-4">
-                    <div className="ios-card p-6 space-y-4 flex flex-col justify-between">
-                      <div>
-                        <span className="px-2.5 py-1 rounded-full bg-[#007AFF]/12 text-[#007AFF] text-xs font-bold">
-                          2 Hours • 200 Questions
-                        </span>
-                        <h2 className="font-bold text-xl mt-2">
-                          TOEIC Listening &amp; Reading Mock
-                        </h2>
-                        <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                          45-min Listening (100 Q, single play) + 75-min Reading (100 Q, flag &amp; navigator), scored on the official non-linear 10–990 curve.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveModule({ kind: 'lr', mode: 'mock' })}
-                        className="ios-btn-primary w-full"
-                      >
-                        Launch 2-Hour L&amp;R Simulation
-                      </button>
-                    </div>
-
-                    <div className="ios-card p-6 space-y-4 flex flex-col justify-between">
-                      <div>
-                        <span className="px-2.5 py-1 rounded-full bg-[#34C759]/15 text-[#34C759] text-xs font-bold">
-                          ~80 Minutes • 0–400 Combined
-                        </span>
-                        <h2 className="font-bold text-xl mt-2">
-                          TOEIC Speaking &amp; Writing Mock
-                        </h2>
-                        <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                          Full 11-task Speaking exam (~20m) + 8-task Writing exam (60m) with Cross-Model Gemini 4 Hydrogen verification.
-                        </p>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setActiveModule({ kind: 'speaking', mode: 'mock', qNum: 1 })}
-                          className="ios-btn-primary text-xs"
-                        >
-                          Speaking Mock (20m)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveModule({ kind: 'writing', mode: 'mock', qNum: 1 })}
-                          className="ios-btn-secondary text-xs"
-                        >
-                          Writing Mock (60m)
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="ios-card p-6 space-y-4 md:col-span-2 flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <span className="px-2.5 py-1 rounded-full bg-[#FF9500]/15 text-[#FF9500] text-xs font-bold inline-flex items-center gap-1">
-                          <Zap className="w-3.5 h-3.5" /> Bonus Sprint • 15 Minutes
-                        </span>
-                        <h2 className="font-bold text-lg mt-1.5">
-                          Polimi TENG Sprint (30 Questions • Pass ≥ 24/30)
-                        </h2>
-                        <p className="text-xs text-slate-500">
-                          Fast grammar, academic vocabulary, and short-passage sprint to clear Politecnico di Milano English OFA.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveModule({ kind: 'teng' })}
-                        className="ios-btn-primary bg-[#FF9500] hover:bg-[#E08600]"
-                      >
-                        Start 15-Min TENG Sprint
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <MockExamSuite
+                  testSummaries={data.testSummaries || {}}
+                  onLaunchComplete={(testNumber) =>
+                    setActiveModule({ kind: 'complete', testNumber })
+                  }
+                  onLaunchLr={(config) => setActiveModule({ kind: 'lr', ...config })}
+                  onLaunchSpeaking={(mode, testNumber) =>
+                    setActiveModule({ kind: 'speaking', mode, testNumber, qNum: 1 })
+                  }
+                  onLaunchWriting={(mode, testNumber) =>
+                    setActiveModule({ kind: 'writing', mode, testNumber, qNum: 1 })
+                  }
+                  onLaunchTeng={(testNumber) =>
+                    setActiveModule({ kind: 'teng', testNumber })
+                  }
+                />
               ) : tab === 'review' ? (
                 <ReviewNotebook
                   radar={data.dashboard.radar}
                   onReviewed={loadBootstrap}
+                />
+              ) : tab === 'profile' ? (
+                <ProfileView
+                  settings={data.settings}
+                  dashboard={data.dashboard}
+                  srsDueCount={data.srsSummary.dueCount}
+                  testSummaries={data.testSummaries || {}}
+                  onSettingsUpdated={(s) =>
+                    setData((prev) => (prev ? { ...prev, settings: s } : prev))
+                  }
+                  onOpenSettings={() => setTab('settings')}
+                  onLaunchRoadmapAction={(action) => {
+                    if (action.kind === 'lr_mini') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mini',
+                        preset: 'mini25',
+                        testNumber: action.testNumber,
+                        durationMinutes: 15,
+                        title: `L&R 15-Min Mini-Test • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'lr_listening') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mini',
+                        preset: 'listening_mini',
+                        testNumber: action.testNumber,
+                        durationMinutes: 15,
+                        title: `Listening Focus • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'lr_reading') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mini',
+                        preset: 'reading_mini',
+                        testNumber: action.testNumber,
+                        durationMinutes: 15,
+                        title: `Reading Focus • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'lr_mock') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mock',
+                        preset: 'full200',
+                        testNumber: action.testNumber,
+                        durationMinutes: 120,
+                        title: `Full TOEIC L&R Exam • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'speaking_mini') {
+                      setActiveModule({
+                        kind: 'speaking',
+                        mode: 'mini',
+                        testNumber: action.testNumber,
+                        qNum: 1,
+                      });
+                    } else if (action.kind === 'writing_mini') {
+                      setActiveModule({
+                        kind: 'writing',
+                        mode: 'mini',
+                        testNumber: action.testNumber,
+                        qNum: 1,
+                      });
+                    } else if (action.kind === 'teng') {
+                      setActiveModule({ kind: 'teng', testNumber: action.testNumber });
+                    } else if (action.kind === 'complete') {
+                      setActiveModule({ kind: 'complete', testNumber: action.testNumber });
+                    } else if (action.kind === 'review') {
+                      setTab('review');
+                    }
+                  }}
                 />
               ) : (
                 <SettingsView
@@ -396,6 +525,7 @@ export default function App() {
                   onSettingsUpdated={(s) =>
                     setData((prev) => (prev ? { ...prev, settings: s } : prev))
                   }
+                  onResetAllProgress={loadBootstrap}
                 />
               )}
             </motion.div>
@@ -405,7 +535,7 @@ export default function App() {
 
       {/* Mobile iPhone Frosted Bottom Tab Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 ios-glass border-t pb-safe">
-        <div className="grid grid-cols-5 px-1 pt-1.5">
+        <div className="grid grid-cols-6 px-1 pt-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id && !activeModule;

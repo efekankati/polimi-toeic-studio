@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   Clock,
@@ -13,12 +13,19 @@ import type {
   WritingTaskSpec,
   MultiAgentEvaluation,
 } from '../../../shared/types';
-import { clientApi } from '../../utils/api';
 import { runWritingStage0Preflight } from '../../../lib/agents/stage0Preflight';
+import {
+  getWritingTaskWeight,
+  rubricToScaled200,
+} from '../../../shared/etsScoring';
+import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
+import TestBriefingCard from '../common/TestBriefingCard';
 
 interface Props {
-  mode: 'practice' | 'mock';
+  mode: 'practice' | 'mini' | 'mock';
+  testNumber?: number;
+  skipBriefing?: boolean;
   initialQuestionNumber?: number;
   settings: AppSettings;
   onBack: () => void;
@@ -27,6 +34,8 @@ interface Props {
 
 export default function WritingSimulator({
   mode,
+  testNumber = 1,
+  skipBriefing = false,
   initialQuestionNumber = 1,
   settings,
   onBack,
@@ -43,19 +52,70 @@ export default function WritingSimulator({
   const [grading, setGrading] = useState(false);
   const [evaluations, setEvaluations] = useState<Record<string, MultiAgentEvaluation>>({});
   const [errorMsg, setErrorMsg] = useState('');
+  const [hydrated, setHydrated] = useState(false);
+  const [inBriefing, setInBriefing] = useState(!skipBriefing);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [activeCheckpointData, setActiveCheckpointData] = useState<{
+    label: string;
+    updatedAt: string;
+  } | null>(null);
+
+  const sessionKey =
+    mode === 'mock'
+      ? `writing_mock_t${testNumber}`
+      : mode === 'mini'
+      ? `writing_mini_t${testNumber}`
+      : 'writing_practice';
+  const partKey = mode === 'mock' ? `WRT_MOCK_TEST_${testNumber}` : `WRT_MINI_TEST_${testNumber}`;
 
   useEffect(() => {
-    clientApi.getWritingBank().then((res) => {
-      const list = res.tasks || [];
+    Promise.all([
+      clientApi.getWritingBank(testNumber, mode),
+      clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
+      mode !== 'practice'
+        ? clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null }))
+        : Promise.resolve({ summary: null }),
+    ]).then(([res, cpRes, sumRes]) => {
+      const rawList = res.tasks || [];
+      const list =
+        mode === 'mini'
+          ? rawList.filter((t) => [1, 6, 8].includes(t.questionNumber))
+          : rawList;
       setTasks(list);
+      if (sumRes.summary) {
+        setPastSummary(sumRes.summary);
+      }
+
+      const saved = cpRes.checkpoint?.state;
+      if (cpRes.checkpoint) {
+        setActiveCheckpointData({
+          label: cpRes.checkpoint.label || 'In-Progress Writing Session',
+          updatedAt: cpRes.checkpoint.updatedAt || '',
+        });
+      }
+      if (saved && saved.drafts && Object.keys(saved.drafts as object).length > 0) {
+        setDrafts((saved.drafts as Record<string, string>) || {});
+        setLockedTasks((saved.lockedTasks as Record<string, boolean>) || {});
+        setCheckedDirectives((saved.checkedDirectives as Record<string, boolean>) || {});
+        const sIdx = typeof saved.taskIdx === 'number' ? saved.taskIdx : 0;
+        setTaskIdx(sIdx);
+        if (typeof saved.secondsLeft === 'number') {
+          setSecondsLeft(saved.secondsLeft);
+        }
+        setHydrated(true);
+        return;
+      }
+
       const idx = list.findIndex((t) => t.questionNumber === initialQuestionNumber);
       const startIdx = idx >= 0 ? idx : 0;
       setTaskIdx(startIdx);
       if (list[startIdx]) {
         setSecondsLeft(list[startIdx].allocatedMinutes * 60);
       }
+      setHydrated(true);
     });
-  }, [initialQuestionNumber]);
+  }, [initialQuestionNumber, sessionKey, mode, testNumber, partKey]);
 
   const activeTask = tasks[taskIdx];
 
@@ -75,14 +135,52 @@ export default function WritingSimulator({
   }
 
   useEffect(() => {
-    if (!activeTask || lockedTasks[activeTask.id]) return;
+    if (inBriefing || !activeTask || lockedTasks[activeTask.id]) return;
     const t = setInterval(() => {
       setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
     }, 1000);
     return () => clearInterval(t);
-  }, [activeTask, lockedTasks]);
+  }, [inBriefing, activeTask, lockedTasks]);
 
   const currentText = activeTask ? drafts[activeTask.id] || '' : '';
+
+  // Auto-save Writing drafts, directive checkboxes, and countdown timer to SQLite
+  useEffect(() => {
+    if (!hydrated || !tasks.length) return;
+    const nonEmptyCount = Object.values(drafts).filter((d) => d && d.trim().length > 0).length;
+    if (nonEmptyCount === 0) return;
+
+    const buildPayload = () => ({
+      moduleKind: 'writing' as const,
+      label: `TOEIC Writing ${mode === 'mock' ? 'Mock' : 'Studio'} (Q${
+        tasks[taskIdx]?.questionNumber || 1
+      } • ${nonEmptyCount} draft${nonEmptyCount > 1 ? 's' : ''} saved)`,
+      state: {
+        routeMeta: { mode, testNumber, qNum: tasks[taskIdx]?.questionNumber || 1 },
+        taskIdx,
+        drafts,
+        lockedTasks,
+        checkedDirectives,
+        secondsLeft,
+      },
+    });
+
+    const t = setTimeout(() => {
+      clientApi.saveCheckpoint(sessionKey, buildPayload()).catch(() => {});
+    }, 800);
+
+    const handleHide = () => {
+      if (document.visibilityState === 'hidden') {
+        clientApi.saveCheckpoint(sessionKey, buildPayload(), true).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleHide);
+
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', handleHide);
+    };
+  }, [hydrated, tasks, taskIdx, drafts, lockedTasks, checkedDirectives, secondsLeft, mode, sessionKey]);
 
   // Live zero-cost Stage 0 metrics as user types!
   const liveStage0 = useMemo(() => {
@@ -109,6 +207,9 @@ export default function WritingSimulator({
       });
       setEvaluations((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
       onAttemptSaved();
+      setTimeout(() => {
+        resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 100);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Writing evaluation failed.');
     } finally {
@@ -120,23 +221,113 @@ export default function WritingSimulator({
     return <div className="py-16 text-center text-slate-500">Loading Writing Studio...</div>;
   }
 
+  // Pre-Test Briefing / Starter Page (Timer never starts until user clicks Start Test)
+  if (inBriefing) {
+    const isMock = mode === 'mock';
+    const isPractice = mode === 'practice';
+    return (
+      <TestBriefingCard
+        title={
+          isPractice
+            ? `Writing Studio • Starting at Q${activeTask.questionNumber}`
+            : isMock
+            ? `TOEIC Writing Mock Exam • Test ${testNumber}`
+            : `Writing Express Mini-Test • Test ${testNumber}`
+        }
+        categoryLabel={
+          isPractice
+            ? 'Guided Writing Practice Studio'
+            : isMock
+            ? 'Official 8-Task ETS Writing Simulation'
+            : 'Express 3-Task Writing Mini-Test'
+        }
+        testNumber={testNumber}
+        partKey={partKey}
+        durationMinutes={isPractice ? activeTask.allocatedMinutes : isMock ? 60 : 25}
+        questionCount={tasks.length}
+        benchmarkTarget={{
+          label: 'Polimi S&W Target',
+          scoreRequirement: '150 / 200',
+        }}
+        partsOverview={
+          isMock || isPractice
+            ? [
+                { name: 'Q1–Q5 Picture Sentences', detail: '8m shared pool • 2 target words each' },
+                { name: 'Q6–Q7 Email Responses', detail: '10m each • 3 directives each' },
+                { name: 'Q8 Opinion Essay', detail: '30m • ≥300 words (0–5 rubric)' },
+              ]
+            : [
+                { name: '3 Core Writing Tasks', detail: '1 Picture Sentence + 1 Email + 1 Essay' },
+                { name: 'Composite ETS Scaling', detail: '0–200 Scaled Score' },
+              ]
+        }
+        instructions={[
+          'Q1–Q5 share a common 8-minute pool — you can move freely between them.',
+          'Emails (Q6–Q7) require 10 minutes each and must address all 3 required directives.',
+          'The essay (Q8) gives 30 minutes; aim for at least 300 well-developed words.',
+        ]}
+        summary={pastSummary}
+        activeCheckpoint={activeCheckpointData}
+        onStart={() => setInBriefing(false)}
+        onResumeCheckpoint={() => {
+          setInBriefing(false);
+        }}
+        onBack={onBack}
+      />
+    );
+  }
+
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
   const wordCount = currentText.trim() ? currentText.trim().split(/\s+/).length : 0;
   const isLocked = Boolean(lockedTasks[activeTask.id]);
   const currentEval = evaluations[activeTask.id];
+  const evalList = Object.values(evaluations);
+  const compositeWriting200 = evalList.length
+    ? rubricToScaled200(
+        evalList.map((ev) => ({
+          rubricScore: ev.stage2.finalRubricScore,
+          maxRubricScore: ev.stage2.maxRubricScore,
+          weight: getWritingTaskWeight(ev.questionNumber),
+        }))
+      )
+    : null;
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
+      {mode !== 'practice' && evalList.length > 0 && (
+        <div className="ios-card p-4 bg-[#5856D6]/[0.08] border-[#5856D6]/25 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm font-semibold">
+          <span>
+            {mode === 'mini' ? 'Writing 3-Task Mini-Test' : 'Full 8-Task Writing Mock'}:{' '}
+            <strong>
+              {evalList.length}/{tasks.length} graded
+            </strong>{' '}
+            • Running Composite Score:{' '}
+            <strong className="text-[#5856D6] tabular-nums">{compositeWriting200}/200</strong>
+          </span>
+          {taskIdx + 1 < tasks.length && (
+            <button
+              type="button"
+              onClick={() => switchTask(taskIdx + 1)}
+              className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
+            >
+              Next Task →
+            </button>
+          )}
+        </div>
+      )}
       {/* Top Bar & 8-Task Switcher */}
       <div className="ios-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={onBack}
+            onClick={() => {
+              onAttemptSaved();
+              onBack();
+            }}
             className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
           >
-            <ArrowLeft className="w-4 h-4" /> Exit
+            <ArrowLeft className="w-4 h-4" /> Save &amp; Exit
           </button>
           <div>
             <div className="font-bold text-sm sm:text-base">{activeTask.title}</div>
@@ -170,7 +361,7 @@ export default function WritingSimulator({
                     : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {t.questionNumber}
+                {idx + 1}
               </button>
             ))}
           </div>
@@ -345,19 +536,44 @@ export default function WritingSimulator({
         </div>
       </div>
 
+      {/* Bottom Previous / Next Task Navigation */}
+      <div className="flex items-center justify-between gap-3 pt-1">
+        <button
+          type="button"
+          disabled={taskIdx === 0}
+          onClick={() => switchTask(Math.max(0, taskIdx - 1))}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          ← Previous Task
+        </button>
+        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          Task {taskIdx + 1} of {tasks.length}
+        </span>
+        <button
+          type="button"
+          disabled={taskIdx + 1 >= tasks.length}
+          onClick={() => switchTask(Math.min(tasks.length - 1, taskIdx + 1))}
+          className="ios-btn-secondary text-xs disabled:opacity-40"
+        >
+          Next Task →
+        </button>
+      </div>
+
       {currentEval && (
-        <MultiAgentResultSheet
-          evaluation={currentEval}
-          settings={settings}
-          onRetry={() => {
-            setLockedTasks((prev) => ({ ...prev, [activeTask.id]: false }));
-            setEvaluations((prev) => {
-              const copy = { ...prev };
-              delete copy[activeTask.id];
-              return copy;
-            });
-          }}
-        />
+        <div ref={resultRef}>
+          <MultiAgentResultSheet
+            evaluation={currentEval}
+            settings={settings}
+            onRetry={() => {
+              setLockedTasks((prev) => ({ ...prev, [activeTask.id]: false }));
+              setEvaluations((prev) => {
+                const copy = { ...prev };
+                delete copy[activeTask.id];
+                return copy;
+              });
+            }}
+          />
+        </div>
       )}
     </div>
   );

@@ -70,7 +70,7 @@ export async function synthesizeOrGetCachedTts(params: {
 
   if (existing) {
     const diskPath = path.join(TTS_DIR, existing.file_name);
-    if (fs.existsSync(diskPath)) {
+    if (fs.existsSync(diskPath) && fs.statSync(diskPath).size > 100) {
       logTokenTelemetry({
         purpose: 'tts_disk_cache_hit',
         stage: 'tts_cache',
@@ -88,43 +88,61 @@ export async function synthesizeOrGetCachedTts(params: {
   }
 
   const ai = getGenAiClient();
-  const hasMultiSpeaker = /\b(Woman|Man)\s*(\([A-Z]{2}\))?:/i.test(params.script);
+  const hasWoman = /\bWoman\s*(\([A-Z]{2}\))?:/i.test(params.script);
+  const hasMan = /\bMan\s*(\([A-Z]{2}\))?:/i.test(params.script);
+  const hasMultiSpeaker = hasWoman && hasMan;
   const voicePair = ACCENT_VOICES[accent] || ACCENT_VOICES.US;
 
-  const speechConfig = hasMultiSpeaker
-    ? {
-        multiSpeakerVoiceConfig: {
-          speakerVoiceConfigs: [
-            {
-              speaker: 'Woman',
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: voicePair.female } },
-            },
-            {
-              speaker: 'Man',
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: voicePair.male } },
-            },
-          ],
+  const singleSpeakerConfig = {
+    voiceConfig: {
+      prebuiltVoiceConfig: { voiceName: voicePair.female },
+    },
+  };
+
+  const multiSpeakerConfig = {
+    multiSpeakerVoiceConfig: {
+      speakerVoiceConfigs: [
+        {
+          speaker: 'Woman',
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: voicePair.female } },
         },
-      }
-    : {
-        voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: voicePair.female },
+        {
+          speaker: 'Man',
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: voicePair.male } },
         },
-      };
+      ],
+    },
+  };
 
   // Normalize speaker tags like "Woman (UK):" -> "Woman:" for multiSpeakerVoiceConfig
+  // Do NOT prepend spoken exam directions/explanations so audio starts cleanly with the prompt itself
   const normalizedScript = hasMultiSpeaker
-    ? params.script.replace(/\b(Woman|Man)\s*\([A-Z]{2}\):/gi, '$1:')
-    : `Read clearly at authentic ETS TOEIC exam pace:\n${params.script}`;
+    ? params.script.replace(/\b(Woman|Man)\s*\([A-Z]{2}\):/gi, '$1:').trim()
+    : params.script.replace(/\b(Woman|Man)\s*(\([A-Z]{2}\))?:/gi, '').trim();
 
-  const response = await ai.models.generateContent({
-    model: modelName,
-    contents: normalizedScript,
-    config: {
-      responseModalities: [Modality.AUDIO],
-      speechConfig,
-    },
-  });
+  let response;
+  try {
+    response = await ai.models.generateContent({
+      model: modelName,
+      contents: normalizedScript,
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: hasMultiSpeaker ? multiSpeakerConfig : singleSpeakerConfig,
+      },
+    });
+  } catch (err) {
+    if (!hasMultiSpeaker) throw err;
+    // Fallback to single-speaker synthesis if multiSpeakerVoiceConfig rejects a script
+    const plainScript = params.script.replace(/\b(Woman|Man)\s*(\([A-Z]{2}\))?:/gi, '').trim();
+    response = await ai.models.generateContent({
+      model: modelName,
+      contents: plainScript,
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: singleSpeakerConfig,
+      },
+    });
+  }
 
   const inlinePart = response.candidates?.[0]?.content?.parts?.find(
     (p) => p.inlineData?.data
@@ -134,6 +152,9 @@ export async function synthesizeOrGetCachedTts(params: {
   }
 
   const rawBytes = Buffer.from(inlinePart.inlineData.data, 'base64');
+  if (rawBytes.byteLength === 0) {
+    throw new Error('TTS model returned empty audio buffer.');
+  }
   const mime = (inlinePart.inlineData.mimeType || '').toLowerCase();
 
   let ext = 'wav';
