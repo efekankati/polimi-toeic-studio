@@ -6,6 +6,7 @@ import {
   Award,
   BookMarked,
   Sliders,
+  User,
   Headphones,
   Mic,
   PenTool,
@@ -22,8 +23,9 @@ import MockExamSuite from './components/mock/MockExamSuite';
 import CompleteExamSimulator from './components/mock/CompleteExamSimulator';
 import ReviewNotebook from './components/review/ReviewNotebook';
 import SettingsView from './components/settings/SettingsView';
+import ProfileView from './components/profile/ProfileView';
 
-type TabId = 'home' | 'practice' | 'mock' | 'review' | 'settings';
+type TabId = 'home' | 'practice' | 'mock' | 'review' | 'profile' | 'settings';
 
 type ActiveModule =
   | null
@@ -124,6 +126,7 @@ export default function App() {
       icon: BookMarked,
       badge: data.srsSummary.dueCount || undefined,
     },
+    { id: 'profile', label: 'Profile', icon: User },
     { id: 'settings', label: 'Settings', icon: Sliders },
   ];
 
@@ -444,6 +447,76 @@ export default function App() {
                   radar={data.dashboard.radar}
                   onReviewed={loadBootstrap}
                 />
+              ) : tab === 'profile' ? (
+                <ProfileView
+                  settings={data.settings}
+                  dashboard={data.dashboard}
+                  srsDueCount={data.srsSummary.dueCount}
+                  testSummaries={data.testSummaries || {}}
+                  onSettingsUpdated={(s) =>
+                    setData((prev) => (prev ? { ...prev, settings: s } : prev))
+                  }
+                  onOpenSettings={() => setTab('settings')}
+                  onLaunchRoadmapAction={(action) => {
+                    if (action.kind === 'lr_mini') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mini',
+                        preset: 'mini25',
+                        testNumber: action.testNumber,
+                        durationMinutes: 15,
+                        title: `L&R 15-Min Mini-Test • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'lr_listening') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mini',
+                        preset: 'listening_mini',
+                        testNumber: action.testNumber,
+                        durationMinutes: 15,
+                        title: `Listening Focus • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'lr_reading') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mini',
+                        preset: 'reading_mini',
+                        testNumber: action.testNumber,
+                        durationMinutes: 15,
+                        title: `Reading Focus • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'lr_mock') {
+                      setActiveModule({
+                        kind: 'lr',
+                        mode: 'mock',
+                        preset: 'full200',
+                        testNumber: action.testNumber,
+                        durationMinutes: 120,
+                        title: `Full TOEIC L&R Exam • Test ${action.testNumber}`,
+                      });
+                    } else if (action.kind === 'speaking_mini') {
+                      setActiveModule({
+                        kind: 'speaking',
+                        mode: 'mini',
+                        testNumber: action.testNumber,
+                        qNum: 1,
+                      });
+                    } else if (action.kind === 'writing_mini') {
+                      setActiveModule({
+                        kind: 'writing',
+                        mode: 'mini',
+                        testNumber: action.testNumber,
+                        qNum: 1,
+                      });
+                    } else if (action.kind === 'teng') {
+                      setActiveModule({ kind: 'teng', testNumber: action.testNumber });
+                    } else if (action.kind === 'complete') {
+                      setActiveModule({ kind: 'complete', testNumber: action.testNumber });
+                    } else if (action.kind === 'review') {
+                      setTab('review');
+                    }
+                  }}
+                />
               ) : (
                 <SettingsView
                   settings={data.settings}
@@ -462,7 +535,7 @@ export default function App() {
 
       {/* Mobile iPhone Frosted Bottom Tab Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 ios-glass border-t pb-safe">
-        <div className="grid grid-cols-5 px-1 pt-1.5">
+        <div className="grid grid-cols-6 px-1 pt-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id && !activeModule;

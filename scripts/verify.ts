@@ -50,6 +50,7 @@ assert.equal(settings.ultraBudgetModel, 'gemini-3.8-flash');
 assert.equal(settings.coachModel, 'gemini-3.5-flash-lite');
 assert.equal(settings.coachThinking, 'minimal');
 assert.equal(settings.ttsModel, 'gemini-3.8-flash-lite-tts');
+assert.equal(settings.examDeadline, '2026-12-11');
 
 const lrGroups = listLrGroups();
 const coveredParts = new Set(lrGroups.map((g) => g.part));

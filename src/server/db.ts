@@ -55,6 +55,7 @@ const DEFAULT_SETTINGS_INTERNAL = {
   customLrTarget: 785,
   customSwTarget: 310,
   theme: 'system',
+  examDeadline: '2026-12-11',
 } as const;
 
 export function initDatabase(): void {
@@ -269,6 +270,7 @@ export function getPublicSettings(): AppSettings {
     customLrTarget: readRawSetting('customLrTarget', DEFAULT_SETTINGS_INTERNAL.customLrTarget),
     customSwTarget: readRawSetting('customSwTarget', DEFAULT_SETTINGS_INTERNAL.customSwTarget),
     theme: readRawSetting('theme', DEFAULT_SETTINGS_INTERNAL.theme),
+    examDeadline: readRawSetting('examDeadline', DEFAULT_SETTINGS_INTERNAL.examDeadline),
   };
 }
 

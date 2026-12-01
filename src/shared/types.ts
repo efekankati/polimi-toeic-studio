@@ -21,6 +21,7 @@ export interface AppSettings {
   customLrTarget: number;
   customSwTarget: number;
   theme: 'system' | 'light' | 'dark';
+  examDeadline?: string;
 }
 
 export type LRPart = 1 | 2 | 3 | 4 | 5 | 6 | 7;
