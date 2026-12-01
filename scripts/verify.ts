@@ -422,4 +422,45 @@ db.prepare("DELETE FROM ai_eval_cache WHERE sha256_key = 'verify-sha256-key'").r
 db.prepare("DELETE FROM token_telemetry WHERE purpose = 'sw_evaluation_dedup_hit'").run();
 db.prepare("DELETE FROM srs_mistakes WHERE dedup_key = 'verify-srs-1'").run();
 
+// 8. End-to-End Express REST API Integration Verification
+process.env.VITEST = '1';
+const http = await import('node:http');
+const { app } = await import('../src/server/index');
+const apiSrv = http.createServer(app);
+await new Promise<void>((resolve) => apiSrv.listen(0, '127.0.0.1', resolve));
+const apiPort = (apiSrv.address() as { port: number }).port;
+
+try {
+  const getJson = async (urlPath: string) => {
+    const r = await fetch(`http://127.0.0.1:${apiPort}${urlPath}`);
+    assert.equal(r.status, 200, `Expected HTTP 200 on ${urlPath}`);
+    return r.json() as Promise<Record<string, unknown>>;
+  };
+
+  const boot = await getJson('/api/bootstrap');
+  assert.equal((boot.settings as { examDeadline: string }).examDeadline, '2026-12-11');
+
+  const apiMini1 = await getJson('/api/bank/lr?preset=mini25&testNumber=1');
+  const apiMini9 = await getJson('/api/bank/lr?preset=mini25&testNumber=9');
+  const m1First = (apiMini1.groups as Array<{ audioScript: string }>)[0].audioScript;
+  const m9First = (apiMini9.groups as Array<{ audioScript: string }>)[0].audioScript;
+  assert.notEqual(m1First, m9First, 'HTTP /api/bank/lr Test 1 and Test 9 must serve distinct questions');
+
+  const apiSpkMini = await getJson('/api/bank/speaking?mode=mini&testNumber=1');
+  assert.equal((apiSpkMini.tasks as unknown[]).length, 5);
+
+  const apiWrtMini = await getJson('/api/bank/writing?mode=mini&testNumber=1');
+  assert.equal((apiWrtMini.tasks as unknown[]).length, 3);
+
+  const apiTeng4 = await getJson('/api/bank/teng?testNumber=4');
+  const apiTeng5 = await getJson('/api/bank/teng?testNumber=5');
+  assert.notEqual(
+    (apiTeng4.questions as Array<{ stem: string }>)[0].stem,
+    (apiTeng5.questions as Array<{ stem: string }>)[0].stem,
+    'HTTP /api/bank/teng Test 4 and Test 5 must serve distinct questions'
+  );
+} finally {
+  apiSrv.close();
+}
+
 console.log('✅ All verification assertions passed!');
