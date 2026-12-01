@@ -18,7 +18,7 @@ import {
   SEED_TENG_QUESTIONS,
 } from './seedBank';
 import { getSpeakingTasksForTest } from './banks/speakingPacks';
-import { getWritingTasksForTest } from './banks/writingPacks';
+import { getWritingTasksForTest, getWritingPracticeTasks } from './banks/writingPacks';
 import { getTengQuestionsForTest } from './banks/tengPacks';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -325,7 +325,8 @@ export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
   ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
 }
 
-export function listWritingTasks(testNumber?: number): WritingTaskSpec[] {
+export function listWritingTasks(testNumber?: number, mode?: string): WritingTaskSpec[] {
+  if (mode === 'practice') return getWritingPracticeTasks();
   if (testNumber && testNumber > 1) {
     return getWritingTasksForTest(testNumber);
   }

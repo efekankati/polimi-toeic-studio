@@ -191,3 +191,129 @@ export function getWritingTasksForTest(testNum: number): WritingTaskSpec[] {
     },
   ];
 }
+
+// Dedicated Practice Studio tasks (100% distinct from Writing Tests 1-10!)
+export function getWritingPracticeTasks(): WritingTaskSpec[] {
+  const packId = 'writing-practice-studio';
+  return [
+    {
+      id: 'wrt-prac-q1',
+      packId,
+      questionNumber: 1,
+      category: 'picture_sentence',
+      title: 'Q1 • Practice Picture Sentence (Warehouse)',
+      allocatedMinutes: 8,
+      maxRubricScore: 3,
+      promptText:
+        'Write ONE complete grammatical sentence based on the picture using BOTH mandatory words below.',
+      svgScene: SEED_WRITING_TASKS[1].svgScene,
+      mandatoryWords: ['stack', 'beside'],
+    },
+    {
+      id: 'wrt-prac-q2',
+      packId,
+      questionNumber: 2,
+      category: 'picture_sentence',
+      title: 'Q2 • Practice Picture Sentence (Co-working Café)',
+      allocatedMinutes: 8,
+      maxRubricScore: 3,
+      promptText: 'Write ONE sentence based on the picture using BOTH words below.',
+      svgScene: SEED_WRITING_TASKS[2].svgScene,
+      mandatoryWords: ['laptop', 'across'],
+    },
+    {
+      id: 'wrt-prac-q3',
+      packId,
+      questionNumber: 3,
+      category: 'picture_sentence',
+      title: 'Q3 • Practice Picture Sentence (Train Platform)',
+      allocatedMinutes: 8,
+      maxRubricScore: 3,
+      promptText: 'Write ONE sentence based on the picture using BOTH words below.',
+      svgScene: SEED_WRITING_TASKS[3].svgScene,
+      mandatoryWords: ['luggage', 'depart'],
+    },
+    {
+      id: 'wrt-prac-q4',
+      packId,
+      questionNumber: 4,
+      category: 'picture_sentence',
+      title: 'Q4 • Practice Picture Sentence (Boardroom)',
+      allocatedMinutes: 8,
+      maxRubricScore: 3,
+      promptText: 'Write ONE sentence based on the picture using BOTH words below.',
+      svgScene: SEED_WRITING_TASKS[0].svgScene,
+      mandatoryWords: ['gesture', 'audience'],
+    },
+    {
+      id: 'wrt-prac-q5',
+      packId,
+      questionNumber: 5,
+      category: 'picture_sentence',
+      title: 'Q5 • Practice Picture Sentence (Logistics)',
+      allocatedMinutes: 8,
+      maxRubricScore: 3,
+      promptText: 'Write ONE sentence based on the picture using BOTH words below.',
+      svgScene: SEED_WRITING_TASKS[1].svgScene,
+      mandatoryWords: ['helmet', 'checklist'],
+    },
+    {
+      id: 'wrt-prac-q6',
+      packId,
+      questionNumber: 6,
+      category: 'email_response',
+      title: 'Q6 • Practice Email Request (IT Helpdesk)',
+      allocatedMinutes: 10,
+      maxRubricScore: 4,
+      promptText:
+        'Read the email below. Respond as if you are the IT Support Lead. Address all three directives clearly.',
+      sourceEmail: {
+        from: 'Elena Conti <e.conti@polimi-lab.it>',
+        to: 'IT Support <helpdesk@polimi-lab.it>',
+        subject: 'Access request for GPU compute cluster before Thursday deadline',
+        sent: 'Monday, 09:10 AM',
+        body: 'Hello IT Team,\n\nMy research group needs temporary access to two NVIDIA A100 nodes on the campus cluster to finish our simulation runs before Thursday.\n\nCould you tell us which form to submit, how long account provisioning takes, and whether external datasets over 50 GB are allowed?\n\nThank you,\nElena Conti',
+      },
+      directivesChecklist: [
+        'Explain which online form Ms. Conti needs to complete',
+        'State the expected provisioning turnaround time',
+        'Clarify the storage policy for datasets larger than 50 GB',
+      ],
+    },
+    {
+      id: 'wrt-prac-q7',
+      packId,
+      questionNumber: 7,
+      category: 'email_response',
+      title: 'Q7 • Practice Email Request (Conference Travel)',
+      allocatedMinutes: 10,
+      maxRubricScore: 4,
+      promptText:
+        'Read the email below. Respond as if you are the Travel Coordinator. Fulfill all three directives.',
+      sourceEmail: {
+        from: 'Luca Bianchi <l.bianchi@polimi-eng.it>',
+        to: 'Travel Office <travel@polimi-eng.it>',
+        subject: 'Rail reimbursement & hotel booking for Zurich workshop',
+        sent: 'Tuesday, 11:40 AM',
+        body: 'Dear Travel Office,\n\nI will attend the Zurich Smart Grid Workshop next week and plan to travel by EuroCity train from Milano Centrale.\n\nCould you confirm the maximum nightly hotel rate, let me know if first-class rail tickets are reimbursed, and tell me where to upload my receipts?\n\nBest,\nLuca Bianchi',
+      },
+      directivesChecklist: [
+        'Confirm the maximum nightly hotel reimbursement limit',
+        'Clarify the policy on first-class vs. second-class rail tickets',
+        'Explain how and when to upload travel receipts',
+      ],
+    },
+    {
+      id: 'wrt-prac-q8',
+      packId,
+      questionNumber: 8,
+      category: 'opinion_essay',
+      title: 'Q8 • Practice Opinion Essay (30m, =300 words)',
+      allocatedMinutes: 30,
+      maxRubricScore: 5,
+      targetMinWords: 300,
+      promptText:
+        'Many universities now offer recorded online lectures alongside traditional in-person classes. Do you think mandatory in-person attendance improves student learning, or should students be free to study remotely using recorded lectures? Support your opinion with specific reasons and examples.',
+    },
+  ];
+}

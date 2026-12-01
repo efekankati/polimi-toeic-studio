@@ -71,7 +71,7 @@ export default function WritingSimulator({
 
   useEffect(() => {
     Promise.all([
-      clientApi.getWritingBank(testNumber),
+      clientApi.getWritingBank(testNumber, mode),
       clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
       mode !== 'practice'
         ? clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null }))
