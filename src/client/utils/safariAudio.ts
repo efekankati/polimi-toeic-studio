@@ -241,29 +241,91 @@ const ACCENT_BCP47: Record<ToeicAccent, string> = {
   CA: 'en-CA',
 };
 
+let activeAudioEl: HTMLAudioElement | null = null;
+let playbackToken = 0;
+let activeAbortController: AbortController | null = null;
+
 /**
- * Speaks a TOEIC script via cached audio URL if available, or falls back cleanly to browser Web Speech API
- * with multi-accent (US/UK/AU/CA) voice selection. Supports `repeatCount = 2` for Speaking Q10!
+ * Speaks a script via cached/HD Gemini TTS audio URL if available (or synthesized on demand when `useHdTts` is true),
+ * falling back cleanly to browser Web Speech API with multi-accent (US/UK/AU/CA) voice selection.
+ * Supports `repeatCount = 2` for Speaking Q10, and immediate cancellation via `stopAllSpeech()`.
  */
 export async function playPromptOrScript(params: {
   audioUrl?: string | null;
   script: string;
   accent?: ToeicAccent;
   repeatCount?: number;
-}): Promise<void> {
+  useHdTts?: boolean;
+}): Promise<{ audioUrl?: string }> {
+  stopAllSpeech();
+  const myToken = ++playbackToken;
+  const controller = new AbortController();
+  activeAbortController = controller;
+
+  let resolvedUrl = params.audioUrl || null;
+  if (!resolvedUrl && params.useHdTts && params.script.trim()) {
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          script: params.script,
+          accent: params.accent || 'US',
+        }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { audioUrl?: string };
+        if (data.audioUrl) resolvedUrl = data.audioUrl;
+      }
+    } catch {
+      // Fall back to Web Speech API if TTS request fails or is aborted
+    }
+  }
+
+  if (playbackToken !== myToken) {
+    return { audioUrl: resolvedUrl || undefined };
+  }
+
   const repeats = params.repeatCount || 1;
 
   for (let r = 0; r < repeats; r++) {
+    if (playbackToken !== myToken) break;
     if (r > 0) {
-      await new Promise((res) => setTimeout(res, 1800));
+      await new Promise<void>((res) => {
+        const timer = setTimeout(res, 1500);
+        controller.signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            res();
+          },
+          { once: true }
+        );
+      });
+      if (playbackToken !== myToken) break;
     }
 
-    if (params.audioUrl) {
-      await new Promise<void>((resolve, reject) => {
-        const audio = new Audio(params.audioUrl!);
-        audio.onended = () => resolve();
-        audio.onerror = () => reject(new Error('Audio playback failed'));
-        audio.play().catch(reject);
+    if (resolvedUrl) {
+      await new Promise<void>((resolve) => {
+        const audio = new Audio(resolvedUrl!);
+        activeAudioEl = audio;
+        const done = () => {
+          if (activeAudioEl === audio) activeAudioEl = null;
+          resolve();
+        };
+        audio.onended = done;
+        audio.onerror = done;
+        controller.signal.addEventListener(
+          'abort',
+          () => {
+            audio.pause();
+            audio.currentTime = 0;
+            done();
+          },
+          { once: true }
+        );
+        audio.play().catch(done);
       });
     } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       await new Promise<void>((resolve) => {
@@ -276,15 +338,41 @@ export async function playPromptOrScript(params: {
         const voices = window.speechSynthesis.getVoices() || [];
         const match = voices.find((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase()));
         if (match) utter.voice = match;
-        utter.onend = () => resolve();
-        utter.onerror = () => resolve();
+        const done = () => resolve();
+        utter.onend = done;
+        utter.onerror = done;
+        controller.signal.addEventListener(
+          'abort',
+          () => {
+            window.speechSynthesis.cancel();
+            done();
+          },
+          { once: true }
+        );
         window.speechSynthesis.speak(utter);
       });
     }
   }
+
+  return { audioUrl: resolvedUrl || undefined };
 }
 
 export function stopAllSpeech(): void {
+  playbackToken++;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.pause();
+      activeAudioEl.currentTime = 0;
+      activeAudioEl.src = '';
+    } catch {
+      // ignore
+    }
+    activeAudioEl = null;
+  }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
