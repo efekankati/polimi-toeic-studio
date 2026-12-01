@@ -190,32 +190,32 @@ export function initDatabase(): void {
 }
 
 function seedStarterContent(): void {
-  // Always ensure all starter seed items exist (idempotent INSERT OR IGNORE so new starter items apply cleanly)
+  // Always keep starter seed items synced with latest curated bank (preserving user AI-generated items)
   db.exec('BEGIN');
   try {
     const insLr = db.prepare(
-      'INSERT OR IGNORE INTO lr_groups (id, part, section, pack_id, payload_json) VALUES (?, ?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO lr_groups (id, part, section, pack_id, payload_json) VALUES (?, ?, ?, ?, ?)'
     );
     for (const g of SEED_LR_GROUPS) {
       insLr.run(g.id, g.part, g.section, g.packId, JSON.stringify(g));
     }
 
     const insSpk = db.prepare(
-      'INSERT OR IGNORE INTO speaking_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO speaking_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
     );
     for (const t of SEED_SPEAKING_TASKS) {
       insSpk.run(t.id, t.packId, t.questionNumber, JSON.stringify(t));
     }
 
     const insWrt = db.prepare(
-      'INSERT OR IGNORE INTO writing_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO writing_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
     );
     for (const t of SEED_WRITING_TASKS) {
       insWrt.run(t.id, t.packId, t.questionNumber, JSON.stringify(t));
     }
 
     const insTeng = db.prepare(
-      'INSERT OR IGNORE INTO teng_questions (id, question_number, payload_json) VALUES (?, ?, ?)'
+      'INSERT OR REPLACE INTO teng_questions (id, question_number, payload_json) VALUES (?, ?, ?)'
     );
     for (const q of SEED_TENG_QUESTIONS) {
       insTeng.run(q.id, q.questionNumber, JSON.stringify(q));
@@ -312,14 +312,7 @@ export function saveGeneratedLrGroup(group: LRStimulusGroup): void {
 
 export function listSpeakingTasks(testNumber?: number, mode?: string): SpeakingTaskSpec[] {
   if (mode === 'practice') return getSpeakingPracticeTasks();
-  if (testNumber && testNumber > 1) {
-    return getSpeakingTasksForTest(testNumber);
-  }
-  const rows = db
-    .prepare('SELECT payload_json FROM speaking_tasks ORDER BY question_number ASC, created_at DESC')
-    .all() as Array<{ payload_json: string }>;
-  if (!rows.length) return getSpeakingTasksForTest(1);
-  return rows.map((r) => JSON.parse(r.payload_json) as SpeakingTaskSpec);
+  return getSpeakingTasksForTest(testNumber || 1, mode);
 }
 
 export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
@@ -330,14 +323,7 @@ export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
 
 export function listWritingTasks(testNumber?: number, mode?: string): WritingTaskSpec[] {
   if (mode === 'practice') return getWritingPracticeTasks();
-  if (testNumber && testNumber > 1) {
-    return getWritingTasksForTest(testNumber);
-  }
-  const rows = db
-    .prepare('SELECT payload_json FROM writing_tasks ORDER BY question_number ASC, created_at DESC')
-    .all() as Array<{ payload_json: string }>;
-  if (!rows.length) return getWritingTasksForTest(1);
-  return rows.map((r) => JSON.parse(r.payload_json) as WritingTaskSpec);
+  return getWritingTasksForTest(testNumber || 1, mode);
 }
 
 export function saveGeneratedWritingTask(task: WritingTaskSpec): void {
@@ -347,14 +333,7 @@ export function saveGeneratedWritingTask(task: WritingTaskSpec): void {
 }
 
 export function listTengQuestions(testNumber?: number): TengQuestion[] {
-  if (testNumber && testNumber > 1) {
-    return getTengQuestionsForTest(testNumber);
-  }
-  const rows = db
-    .prepare('SELECT payload_json FROM teng_questions ORDER BY question_number ASC')
-    .all() as Array<{ payload_json: string }>;
-  if (!rows.length) return getTengQuestionsForTest(1);
-  return rows.map((r) => JSON.parse(r.payload_json) as TengQuestion);
+  return getTengQuestionsForTest(testNumber || 1);
 }
 
 export interface TestAttemptSummary {

@@ -253,24 +253,24 @@ const EMAIL_SCENARIOS = [
   },
 ];
 
-// 9 distinct 5-pair sets of mandatory words for Q1–Q5 in Tests 2..10
+// 9 distinct 5-pair sets of mandatory words for Q1–Q5 in Tests 2..10 (100% disjoint from SEED_WRITING_TASKS)
 const TEST_WORD_PAIRS: Array<Array<[string, string]>> = [
   [
-    ['discuss', 'table'],
-    ['inspect', 'shelf'],
+    ['gesture', 'whiteboard'],
+    ['count', 'rack'],
     ['collaborate', 'computer'],
-    ['wait', 'platform'],
+    ['stand', 'yellow'],
     ['examine', 'microscope'],
   ],
   [
-    ['present', 'chart'],
+    ['compare', 'bar'],
     ['organize', 'warehouse'],
     ['type', 'laptop'],
     ['board', 'train'],
-    ['check', 'clipboard'],
+    ['record', 'inventory'],
   ],
   [
-    ['sit', 'across'],
+    ['confer', 'window'],
     ['stack', 'box'],
     ['read', 'lamp'],
     ['carry', 'suitcase'],
@@ -306,7 +306,7 @@ const TEST_WORD_PAIRS: Array<Array<[string, string]>> = [
   ],
   [
     ['listen', 'audience'],
-    ['check', 'inventory'],
+    ['verify', 'stock'],
     ['research', 'book'],
     ['travel', 'luggage'],
     ['build', 'crane'],
@@ -320,8 +320,57 @@ const TEST_WORD_PAIRS: Array<Array<[string, string]>> = [
   ],
 ];
 
-export function getWritingTasksForTest(testNum: number): WritingTaskSpec[] {
+const MINI_ESSAY_PROMPTS = [
+  'Do you agree or disagree that companies should adopt a four-day workweek with longer daily hours instead of a traditional five-day schedule? Support your opinion with specific reasons and examples.',
+  'Some universities grade group engineering projects with a single shared mark for all members, while others grade each student individually. Which policy is fairer and more effective? Explain why.',
+  'Should municipal governments restrict private cars from entering historic city centers on weekdays? Provide specific arguments and examples to support your stance.',
+  'When choosing a first engineering job, is having an experienced mentor more important than receiving a higher starting salary? Defend your opinion.',
+  'Do you think automated translation tools will eventually make learning foreign languages unnecessary for international business professionals? Why or why not?',
+  'Some organizations rotate young graduates across three different departments during their first year, while others assign them to one specialized team immediately. Which program is better for career growth?',
+  'Should public research funding prioritize immediate industrial applications or curiosity-driven fundamental science? Support your view with concrete examples.',
+  'Many companies now conduct initial job interviews asynchronously via pre-recorded video prompts rather than live conversations. Do you think this is a positive trend for candidates and employers?',
+  'Is it better to study for major exams individually in silence or collaboratively in a small peer study group? Explain your preference with examples.',
+  'Should manufacturers be legally required to stock spare parts and repair manuals for consumer electronics for at least seven years? Give reasons for your answer.',
+];
+
+export function getWritingTasksForTest(testNum: number, mode?: string): WritingTaskSpec[] {
   const t = Math.max(1, Math.min(10, testNum));
+
+  if (mode === 'mini') {
+    // Build a 3-task Express Writing Mini-Test completely disjoint from Full Writing Mock `t`!
+    const altTest = (t % 10) + 1;
+    const baseAlt = getWritingTasksForTest(altTest, 'mock');
+    const qPic = baseAlt.find((x) => x.questionNumber === ((t % 5) + 1))!;
+    const qEmail = baseAlt.find((x) => x.questionNumber === (t % 2 === 0 ? 6 : 7))!;
+    const qEssay = baseAlt.find((x) => x.questionNumber === 8)!;
+    const miniPack = `writing-mini-${t}`;
+
+    return [
+      {
+        ...qPic,
+        id: `wrt-mini-t${t}-q1`,
+        packId: miniPack,
+        questionNumber: 1,
+        title: `Mini Q1 • Picture Sentence (Mini-Test ${t})`,
+      },
+      {
+        ...qEmail,
+        id: `wrt-mini-t${t}-q6`,
+        packId: miniPack,
+        questionNumber: 6,
+        title: `Mini Q2 • Email Response (10m — Mini-Test ${t})`,
+      },
+      {
+        ...qEssay,
+        id: `wrt-mini-t${t}-q8`,
+        packId: miniPack,
+        questionNumber: 8,
+        title: `Mini Q3 • Opinion Essay (30m — Mini-Test ${t})`,
+        promptText: MINI_ESSAY_PROMPTS[t - 1],
+      },
+    ];
+  }
+
   const packId = `writing-pack-${t}`;
 
   // If Test 1, return the curated baseline tasks with packId updated

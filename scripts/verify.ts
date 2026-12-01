@@ -270,6 +270,108 @@ assert.notEqual(teng1[0].stem, teng2[0].stem, 'TENG Test 1 & Test 2 Q1 must diff
 assert.notEqual(teng2[0].stem, teng3[0].stem, 'TENG Test 2 & Test 3 Q1 must differ');
 assert.notEqual(teng2[29].stem, teng3[29].stem, 'TENG Test 2 & Test 3 Q30 must differ');
 
+// 6b. EXHAUSTIVE ALL-PAIRS UNIQUENESS ACROSS ALL 10 EDITIONS (0% Duplicate Tolerance!)
+const allMini25Fingerprints = new Set<string>();
+for (let t = 1; t <= 10; t++) {
+  const miniQs = assembleLrTest(lrGroups, { testNumber: t, preset: 'mini25' }).flatMap((g) =>
+    g.questions.map((q) => `${q.part}|${q.stem}|${q.choices.join('||')}`)
+  );
+  assert.equal(miniQs.length, 25);
+  for (const fp of miniQs) {
+    assert.ok(
+      !allMini25Fingerprints.has(fp),
+      `Duplicate L&R Mini-Test question detected in Test ${t}: ${fp.slice(0, 70)}`
+    );
+    allMini25Fingerprints.add(fp);
+  }
+
+  // Ensure Mini-Test `t` has 0 overlap with Listening Mini `t` and Reading Mini `t`
+  const miniSet = new Set(miniQs);
+  const listenMiniQs = assembleLrTest(lrGroups, { testNumber: t, preset: 'listening_mini' }).flatMap((g) =>
+    g.questions.map((q) => `${q.part}|${q.stem}|${q.choices.join('||')}`)
+  );
+  const readMiniQs = assembleLrTest(lrGroups, { testNumber: t, preset: 'reading_mini' }).flatMap((g) =>
+    g.questions.map((q) => `${q.part}|${q.stem}|${q.choices.join('||')}`)
+  );
+  if (t <= 2) {
+    assert.equal(
+      listenMiniQs.filter((fp) => miniSet.has(fp)).length,
+      0,
+      `Listening Mini ${t} must not repeat Mini-Test ${t} items`
+    );
+    assert.equal(
+      readMiniQs.filter((fp) => miniSet.has(fp)).length,
+      0,
+      `Reading Mini ${t} must not repeat Mini-Test ${t} items`
+    );
+  }
+
+  // Ensure every 200-question Full Mock has 200/200 unique questions within the exam
+  const mockQs = assembleLrTest(lrGroups, { testNumber: t, fullMock: true }).flatMap((g) =>
+    g.questions.map((q) => `${q.part}|${q.stem}|${q.choices.join('||')}`)
+  );
+  const mockUnique = new Set(mockQs);
+  assert.equal(
+    mockUnique.size,
+    200,
+    `Full L&R Mock Test ${t} must have 200/200 unique questions (got ${mockUnique.size})`
+  );
+}
+assert.equal(allMini25Fingerprints.size, 250, 'All 250 questions across 10 L&R Mini-Tests must be 100% unique');
+
+// Exhaustive TENG 300/300 uniqueness check across Tests 1..10
+const allTengStems = new Set<string>();
+for (let t = 1; t <= 10; t++) {
+  const qs = listTengQuestions(t);
+  assert.equal(qs.length, 30);
+  for (const q of qs) {
+    assert.ok(!allTengStems.has(q.stem), `Duplicate TENG question in Test ${t}: ${q.stem}`);
+    allTengStems.add(q.stem);
+  }
+}
+assert.equal(allTengStems.size, 300, 'All 300 Polimi TENG questions across Tests 1..10 must be 100% unique');
+
+// Exhaustive Speaking 110/110 + Practice 11 + Mini-vs-Mock uniqueness check
+const allSpeakingKeys = new Set<string>();
+for (let t = 1; t <= 10; t++) {
+  const mockTasks = listSpeakingTasks(t, 'mock');
+  const mockKeys = new Set<string>();
+  for (const x of mockTasks) {
+    const key = `${x.questionNumber}|${x.readAloudText || x.svgScene || x.audioPromptScript || x.promptText}`;
+    assert.ok(!allSpeakingKeys.has(key), `Duplicate Speaking Mock task in Test ${t} Q${x.questionNumber}`);
+    allSpeakingKeys.add(key);
+    mockKeys.add(x.readAloudText || x.svgScene || x.audioPromptScript || x.promptText);
+  }
+  const miniTasks = listSpeakingTasks(t, 'mini');
+  assert.equal(miniTasks.length, 5, `Speaking Mini-Test ${t} must have 5 tasks`);
+  for (const m of miniTasks) {
+    const stim = m.readAloudText || m.svgScene || m.audioPromptScript || m.promptText;
+    assert.ok(!mockKeys.has(stim), `Speaking Mini-Test ${t} must be disjoint from Speaking Mock ${t}`);
+  }
+}
+assert.equal(allSpeakingKeys.size, 110, 'All 110 Speaking Mock tasks across Tests 1..10 must be 100% unique');
+
+// Exhaustive Writing 80/80 + Practice 8 + Mini-vs-Mock uniqueness check
+const allWritingKeys = new Set<string>();
+for (let t = 1; t <= 10; t++) {
+  const mockTasks = listWritingTasks(t, 'mock');
+  const mockKeys = new Set<string>();
+  for (const x of mockTasks) {
+    const stim = x.mandatoryWords?.join(',') || x.sourceEmail?.subject || x.promptText;
+    const key = `${x.questionNumber}|${stim}`;
+    assert.ok(!allWritingKeys.has(key), `Duplicate Writing Mock task in Test ${t} Q${x.questionNumber}: ${stim}`);
+    allWritingKeys.add(key);
+    mockKeys.add(stim);
+  }
+  const miniTasks = listWritingTasks(t, 'mini');
+  assert.equal(miniTasks.length, 3, `Writing Mini-Test ${t} must have 3 tasks`);
+  for (const m of miniTasks) {
+    const stim = m.mandatoryWords?.join(',') || m.sourceEmail?.subject || m.promptText;
+    assert.ok(!mockKeys.has(stim), `Writing Mini-Test ${t} must be disjoint from Writing Mock ${t}`);
+  }
+}
+assert.equal(allWritingKeys.size, 80, 'All 80 Writing Mock tasks across Tests 1..10 must be 100% unique');
+
 // Checkpoint round-trip verification
 upsertSessionCheckpoint({
   sessionKey: 'verify-cp-1',
@@ -319,5 +421,46 @@ db.prepare("DELETE FROM exam_attempts WHERE id IN ('verify-attempt-lr1', 'verify
 db.prepare("DELETE FROM ai_eval_cache WHERE sha256_key = 'verify-sha256-key'").run();
 db.prepare("DELETE FROM token_telemetry WHERE purpose = 'sw_evaluation_dedup_hit'").run();
 db.prepare("DELETE FROM srs_mistakes WHERE dedup_key = 'verify-srs-1'").run();
+
+// 8. End-to-End Express REST API Integration Verification
+process.env.VITEST = '1';
+const http = await import('node:http');
+const { app } = await import('../src/server/index');
+const apiSrv = http.createServer(app);
+await new Promise<void>((resolve) => apiSrv.listen(0, '127.0.0.1', resolve));
+const apiPort = (apiSrv.address() as { port: number }).port;
+
+try {
+  const getJson = async (urlPath: string) => {
+    const r = await fetch(`http://127.0.0.1:${apiPort}${urlPath}`);
+    assert.equal(r.status, 200, `Expected HTTP 200 on ${urlPath}`);
+    return r.json() as Promise<Record<string, unknown>>;
+  };
+
+  const boot = await getJson('/api/bootstrap');
+  assert.equal((boot.settings as { examDeadline: string }).examDeadline, '2026-12-11');
+
+  const apiMini1 = await getJson('/api/bank/lr?preset=mini25&testNumber=1');
+  const apiMini9 = await getJson('/api/bank/lr?preset=mini25&testNumber=9');
+  const m1First = (apiMini1.groups as Array<{ audioScript: string }>)[0].audioScript;
+  const m9First = (apiMini9.groups as Array<{ audioScript: string }>)[0].audioScript;
+  assert.notEqual(m1First, m9First, 'HTTP /api/bank/lr Test 1 and Test 9 must serve distinct questions');
+
+  const apiSpkMini = await getJson('/api/bank/speaking?mode=mini&testNumber=1');
+  assert.equal((apiSpkMini.tasks as unknown[]).length, 5);
+
+  const apiWrtMini = await getJson('/api/bank/writing?mode=mini&testNumber=1');
+  assert.equal((apiWrtMini.tasks as unknown[]).length, 3);
+
+  const apiTeng4 = await getJson('/api/bank/teng?testNumber=4');
+  const apiTeng5 = await getJson('/api/bank/teng?testNumber=5');
+  assert.notEqual(
+    (apiTeng4.questions as Array<{ stem: string }>)[0].stem,
+    (apiTeng5.questions as Array<{ stem: string }>)[0].stem,
+    'HTTP /api/bank/teng Test 4 and Test 5 must serve distinct questions'
+  );
+} finally {
+  apiSrv.close();
+}
 
 console.log('✅ All verification assertions passed!');

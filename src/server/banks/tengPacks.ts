@@ -1,5 +1,6 @@
 import type { TengQuestion } from '../../shared/types';
 import { SEED_TENG_QUESTIONS } from '../seedBank';
+import { EXTRA_TENG_GV_POOL, EXTRA_TENG_READING_POOL } from './tengExpandedPool';
 
 // Curated question templates and topics per test 2..10
 export function getTengQuestionsForTest(testNum: number): TengQuestion[] {
@@ -290,6 +291,231 @@ export function getTengQuestionsForTest(testNum: number): TengQuestion[] {
       correctIndex: 0,
       explanationIt: '"Explicit instructions" = istruzioni chiare e dettagliate.',
     },
+    {
+      category: 'grammar',
+      stem: 'Had the concrete cured for another forty-eight hours, surface micro-cracking _______ avoided.',
+      choices: ['could have been', 'can be', 'will have been', 'was'],
+      correctIndex: 0,
+      explanationIt: 'Terzo condizionale passivo con modale: "could have been avoided".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'The municipality imposed temporary water _______ following three dry winter months.',
+      choices: ['restrictions', 'constrictions', 'contradictions', 'jurisdictions'],
+      correctIndex: 0,
+      explanationIt: '"Water restrictions" = restrizioni sull’uso idrico.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Neither of the two redundant power feeds _______ interrupted during Saturday’s storm.',
+      choices: ['was', 'were', 'have', 'are'],
+      correctIndex: 0,
+      explanationIt: '"Neither of..." regge il verbo singolare in inglese formale ("was interrupted").',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Our new ultrasonic flowmeter requires virtually no routine _______.',
+      choices: ['upkeep', 'uptake', 'uproar', 'upshot'],
+      correctIndex: 0,
+      explanationIt: '"Upkeep" = manutenzione ordinaria ("uptake" = adozione/assorbimento, "upshot" = risultato finale).',
+    },
+    {
+      category: 'grammar',
+      stem: 'The upshot of the three-month pilot study _______ that rail freight saved eleven percent.',
+      choices: ['was', 'were', 'have been', 'being'],
+      correctIndex: 0,
+      explanationIt: 'Il nucleo del soggetto è "The upshot" (singolare) → "was".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Rapid _______ of heat-pump technology across northern Europe has strained installer capacity.',
+      choices: ['uptake', 'upkeep', 'upheaval', 'upright'],
+      correctIndex: 0,
+      explanationIt: '"Rapid uptake" = rapida adozione/diffusione sul mercato.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Under no circumstances should liquid nitrogen Dewar flasks _______ transported in passenger elevators.',
+      choices: ['be', 'being', 'been', 'to be'],
+      correctIndex: 0,
+      explanationIt: 'Dopo il modale invertito "should [soggetto]" serve l’infinito passivo "be transported".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'The startup’s modular electrolyzer design is easily _______ from 1 MW to 50 MW plants.',
+      choices: ['scalable', 'scaly', 'scathing', 'scarce'],
+      correctIndex: 0,
+      explanationIt: '"Scalable" = scalabile su taglie industriali crescenti.',
+    },
+    {
+      category: 'grammar',
+      stem: 'We look forward to _______ your abstract for the European Propulsion Symposium.',
+      choices: ['receiving', 'receive', 'be received', 'received'],
+      correctIndex: 0,
+      explanationIt: '"Look forward to + -ing" ("receiving").',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Excessive rotor imbalance can induce _______ vibrations throughout the helicopter airframe.',
+      choices: ['detrimental', 'departmental', 'deferential', 'developmental'],
+      correctIndex: 0,
+      explanationIt: '"Detrimental" = dannoso / nocivo.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Only by cross-checking three independent satellites _______ resolve centimeter-level GNSS positioning.',
+      choices: ['can the receiver', 'the receiver can', 'does the receiver can', 'can'],
+      correctIndex: 0,
+      explanationIt: '"Only by..." in apertura → inversione modale-soggetto ("can the receiver resolve").',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Please verify that the emergency eyewash station remains _______ at all times.',
+      choices: ['unobstructed', 'uninstructed', 'unconstructed', 'undisturbed'],
+      correctIndex: 0,
+      explanationIt: '"Unobstructed" = libero da ostacoli / facilmente accessibile.',
+    },
+    {
+      category: 'grammar',
+      stem: 'The visiting robotics team brought six lidars, none of _______ failed during the rain test.',
+      choices: ['which', 'them', 'whom', 'that'],
+      correctIndex: 0,
+      explanationIt: 'Proposizione relativa subordinata: "none of which failed".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'To reduce plastic waste, campus cafeterias provide _______ stainless-steel cutlery.',
+      choices: ['reusable', 'refusal', 'reducible', 'reputable'],
+      correctIndex: 0,
+      explanationIt: '"Reusable" = riutilizzabile.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Suppose the optical fiber _______ severed by roadwork—would traffic reroute via Turin automatically?',
+      choices: ['were', 'is', 'will be', 'has been'],
+      correctIndex: 0,
+      explanationIt: 'Secondo condizionale ipotetico con "Suppose ... — would ...?" → "were severed".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Our quality lab collaborates with an _______ testing institute in Zurich for CE marking.',
+      choices: ['accredited', 'credited', 'credulous', 'creditable'],
+      correctIndex: 0,
+      explanationIt: '"Accredited testing institute" = ente di prova ufficialmente accreditato.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Hardly had the calibration routine started _______ the lab UPS switched to battery backup.',
+      choices: ['when', 'than', 'then', 'that'],
+      correctIndex: 0,
+      explanationIt: '"Hardly ... when".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Replacing pneumatic actuators with electric servos cut compressed-air energy waste _______.',
+      choices: ['dramatically', 'dramatic', 'dramatics', 'dramatize'],
+      correctIndex: 0,
+      explanationIt: 'Avverbio "dramatically" per modificare il verbo "cut".',
+    },
+    {
+      category: 'grammar',
+      stem: 'Students enrolled in Fluid Mechanics are expected _______ familiar with vector calculus.',
+      choices: ['to be', 'being', 'be', 'been'],
+      correctIndex: 0,
+      explanationIt: '"Be expected TO be".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'The new silicone potting compound protects outdoor circuit boards against moisture _______.',
+      choices: ['ingress', 'egress', 'congress', 'progress'],
+      correctIndex: 0,
+      explanationIt: 'Termine tecnico IP: "moisture ingress" = infiltrazione/ingresso di umidità ("egress" = uscita).',
+    },
+    {
+      category: 'grammar',
+      stem: 'Emergency stairwells must provide safe _______ from all laboratory levels during a fire.',
+      choices: ['egress', 'ingress', 'regress', 'digress'],
+      correctIndex: 0,
+      explanationIt: '"Safe egress" = via d’esodo / uscita di sicurezza.',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'A two-hour grid blackout highlighted the hospital’s _______ on aging backup generators.',
+      choices: ['reliance', 'appliance', 'compliance', 'alliance'],
+      correctIndex: 0,
+      explanationIt: '"Reliance on" = dipendenza operativa da.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Full _______ with ISO-27001 security controls is verified annually by external auditors.',
+      choices: ['compliance', 'reliance', 'appliance', 'defiance'],
+      correctIndex: 0,
+      explanationIt: '"Compliance with" = conformità normativa a.',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Despite harsh Alpine winters, the photovoltaic array’s degradation rate remained within _______ limits.',
+      choices: ['acceptable', 'receptive', 'deceptive', 'susceptible'],
+      correctIndex: 0,
+      explanationIt: '"Within acceptable limits" = entro limiti accettabili.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Unshielded sensor cables are highly _______ to electromagnetic interference near welders.',
+      choices: ['susceptible', 'acceptable', 'perceptible', 'compatible'],
+      correctIndex: 0,
+      explanationIt: '"Susceptible to" = suscettibile / vulnerabile ai disturbi elettromagnetici.',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'Please check that your USB-C power adapter is _______ with 20-volt PD charging.',
+      choices: ['compatible', 'comparable', 'compassionate', 'compulsory'],
+      correctIndex: 0,
+      explanationIt: '"Compatible with" = tecnicamente compatibile con.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Not only _______ assembly time, but snap-fit polymer clips also simplify end-of-life disassembly.',
+      choices: ['do they shorten', 'they shorten', 'shorten they', 'are they shorten'],
+      correctIndex: 0,
+      explanationIt: '"Not only" a inizio frase → inversione "do they shorten".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'The municipality published a _______ feasibility study before approving the tramway extension.',
+      choices: ['thorough', 'through', 'though', 'thought'],
+      correctIndex: 0,
+      explanationIt: 'Aggettivo "thorough" = approfondito/scrupoloso.',
+    },
+    {
+      category: 'grammar',
+      stem: 'All pressurized gas lines must be leak-tested prior to _______ into active service.',
+      choices: ['being placed', 'place', 'be placed', 'placing of'],
+      correctIndex: 0,
+      explanationIt: '"Prior to" (preposizione) + gerundio passivo ("being placed").',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'High-altitude drone propellers require wider chords to compensate for _______ air density.',
+      choices: ['diminished', 'demolished', 'polished', 'abolished'],
+      correctIndex: 0,
+      explanationIt: '"Diminished air density" = ridotta densità dell’aria in quota.',
+    },
+    {
+      category: 'grammar',
+      stem: 'Seldom _______ witness such seamless coordination between civil and electrical contractors.',
+      choices: ['does one', 'one does', 'is one', 'do one'],
+      correctIndex: 0,
+      explanationIt: 'Inversione con pronome impersonale singolare "one": "Seldom does one witness...".',
+    },
+    {
+      category: 'vocabulary',
+      stem: 'To prevent thermal distortion, laser-welded battery tabs undergo automated optical _______.',
+      choices: ['scrutiny', 'mutiny', 'destiny', 'irony'],
+      correctIndex: 0,
+      explanationIt: '"Scrutiny" = esame minuzioso / ispezione accurata.',
+    },
+    ...EXTRA_TENG_GV_POOL,
   ];
 
   const readingPool: Array<{
@@ -371,42 +597,57 @@ export function getTengQuestionsForTest(testNum: number): TengQuestion[] {
       correctIndex: 1,
       explanationIt: 'Assorbono i picchi improvvisi di calore per prevenire il thermal runaway.',
     },
+    ...EXTRA_TENG_READING_POOL,
   ];
 
-  // Select 27 distinct grammar/vocab items + 3 reading items uniquely per test 2..10
-  const gvLen = grammarVocabPool.length;
-  const startOffset = ((t - 2) * 5) % gvLen;
-  const selectedGv: Array<{
-    category: 'grammar' | 'vocabulary' | 'reading';
-    stem: string;
-    choices: [string, string, string, string];
-    correctIndex: number;
-    explanationIt: string;
-    passage?: string;
-  }> = [];
+  // Deduplicate stems against Test 1 seed questions so all 10 tests (300 Q) are 100% disjoint
+  const seedStems = new Set(SEED_TENG_QUESTIONS.map((s) => s.stem));
+  const seenStems = new Set<string>(seedStems);
+  const uniqueGv = grammarVocabPool.filter((item) => {
+    if (seenStems.has(item.stem)) return false;
+    seenStems.add(item.stem);
+    return true;
+  });
+  const uniqueReading = readingPool.filter((item) => {
+    if (seenStems.has(item.stem)) return false;
+    seenStems.add(item.stem);
+    return true;
+  });
 
-  for (let i = 0; i < 27; i++) {
-    selectedGv.push(grammarVocabPool[(startOffset + i) % gvLen]);
-  }
+  // Strictly disjoint slices for Tests 2..10: 27 GV + 3 Reading = 30 unique items per test!
+  const startOffset = (t - 2) * 27;
+  const selectedGv = Array.from({ length: 27 }, (_, i) => uniqueGv[(startOffset + i) % uniqueGv.length]);
 
-  const rLen = readingPool.length;
-  const rOffset = (t - 2) % rLen;
+  const rOffset = (t - 2) * 3;
   const selectedReading = [0, 1, 2].map((i) => ({
     category: 'reading' as const,
-    ...readingPool[(rOffset + i) % rLen],
+    ...uniqueReading[(rOffset + i) % uniqueReading.length],
   }));
 
   const combined = [...selectedGv, ...selectedReading];
 
-  return combined.map((q, idx) => ({
-    id: `teng-t${t}-q${idx + 1}`,
-    questionNumber: idx + 1,
-    category: q.category,
-    stem: q.stem,
-    choices: q.choices,
-    correctIndex: q.correctIndex,
-    explanationIt: q.explanationIt,
-    explanationEn: `Correct answer is choice (${String.fromCharCode(65 + q.correctIndex)}). ${q.explanationIt}`,
-    passage: q.passage,
-  }));
+  // Deterministically rotate choices so correct answers distribute evenly across A, B, C, D
+  return combined.map((q, idx) => {
+    const shift = (t * 3 + idx * 7) % 4;
+    const origChoices = q.choices;
+    const rotatedChoices: [string, string, string, string] = [
+      origChoices[(0 + shift) % 4],
+      origChoices[(1 + shift) % 4],
+      origChoices[(2 + shift) % 4],
+      origChoices[(3 + shift) % 4],
+    ];
+    const newCorrectIndex = (q.correctIndex - shift + 4) % 4;
+
+    return {
+      id: `teng-t${t}-q${idx + 1}`,
+      questionNumber: idx + 1,
+      category: q.category,
+      stem: q.stem,
+      choices: rotatedChoices,
+      correctIndex: newCorrectIndex,
+      explanationIt: q.explanationIt,
+      explanationEn: `Correct answer is choice (${String.fromCharCode(65 + newCorrectIndex)}). ${q.explanationIt}`,
+      passage: 'passage' in q ? q.passage : undefined,
+    };
+  });
 }
