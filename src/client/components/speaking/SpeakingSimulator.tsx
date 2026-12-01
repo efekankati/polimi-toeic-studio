@@ -92,7 +92,7 @@ export default function SpeakingSimulator({
 
   useEffect(() => {
     Promise.all([
-      clientApi.getSpeakingBank(testNumber),
+      clientApi.getSpeakingBank(testNumber, mode),
       clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
       mode !== 'practice'
         ? clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null }))
@@ -415,7 +415,7 @@ export default function SpeakingSimulator({
                   .saveCheckpoint(sessionKey, {
                     moduleKind: 'speaking',
                     label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Studio'} (Up to Q${t.questionNumber}/11)`,
-                    state: { routeMeta: { mode, qNum: t.questionNumber }, qNum: t.questionNumber },
+                    state: { routeMeta: { mode, testNumber, qNum: t.questionNumber }, qNum: t.questionNumber },
                   })
                   .catch(() => {});
               }}
@@ -440,14 +440,15 @@ export default function SpeakingSimulator({
           {(activeTask.audioPromptScript || activeTask.readAloudText) && (
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                unlockSafariAudio();
                 playPromptOrScript({
                   script: (activeTask.audioPromptScript || activeTask.readAloudText)!,
                   accent: activeTask.accent || 'US',
                   repeatCount: activeTask.playPromptTwice ? 2 : 1,
                   useHdTts: settings.hasApiKey,
-                })
-              }
+                });
+              }}
               className="ios-btn-secondary px-3 py-1.5 min-h-[36px] text-xs shrink-0"
             >
               <Volume2 className="w-4 h-4" />
@@ -512,7 +513,7 @@ export default function SpeakingSimulator({
           </div>
         )}
 
-        {SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber] && mode !== 'mock' && (
+        {(activeTask.referenceAnswer || SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber]) && mode !== 'mock' && (
           <div className="pt-1">
             <button
               type="button"
@@ -525,7 +526,7 @@ export default function SpeakingSimulator({
             </button>
             {showRefAnswer && (
               <div className="mt-2 p-3 rounded-xl bg-[#34C759]/12 text-[#248A3D] dark:text-[#30D158] text-xs font-semibold">
-                ✓ Expected Facts: {SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber]}
+                ✓ Expected Facts: {activeTask.referenceAnswer || SCHEDULE_REFERENCE_ANSWERS[activeTask.questionNumber]}
               </div>
             )}
           </div>

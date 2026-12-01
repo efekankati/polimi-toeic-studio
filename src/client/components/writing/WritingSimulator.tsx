@@ -71,7 +71,7 @@ export default function WritingSimulator({
 
   useEffect(() => {
     Promise.all([
-      clientApi.getWritingBank(testNumber),
+      clientApi.getWritingBank(testNumber, mode),
       clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null })),
       mode !== 'practice'
         ? clientApi.getAttemptSummary(partKey).catch(() => ({ summary: null }))
@@ -156,7 +156,7 @@ export default function WritingSimulator({
         tasks[taskIdx]?.questionNumber || 1
       } • ${nonEmptyCount} draft${nonEmptyCount > 1 ? 's' : ''} saved)`,
       state: {
-        routeMeta: { mode, qNum: tasks[taskIdx]?.questionNumber || 1 },
+        routeMeta: { mode, testNumber, qNum: tasks[taskIdx]?.questionNumber || 1 },
         taskIdx,
         drafts,
         lockedTasks,

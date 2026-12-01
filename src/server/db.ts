@@ -17,8 +17,8 @@ import {
   SEED_WRITING_TASKS,
   SEED_TENG_QUESTIONS,
 } from './seedBank';
-import { getSpeakingTasksForTest } from './banks/speakingPacks';
-import { getWritingTasksForTest } from './banks/writingPacks';
+import { getSpeakingTasksForTest, getSpeakingPracticeTasks } from './banks/speakingPacks';
+import { getWritingTasksForTest, getWritingPracticeTasks } from './banks/writingPacks';
 import { getTengQuestionsForTest } from './banks/tengPacks';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -55,6 +55,7 @@ const DEFAULT_SETTINGS_INTERNAL = {
   customLrTarget: 785,
   customSwTarget: 310,
   theme: 'system',
+  examDeadline: '2026-12-11',
 } as const;
 
 export function initDatabase(): void {
@@ -269,6 +270,7 @@ export function getPublicSettings(): AppSettings {
     customLrTarget: readRawSetting('customLrTarget', DEFAULT_SETTINGS_INTERNAL.customLrTarget),
     customSwTarget: readRawSetting('customSwTarget', DEFAULT_SETTINGS_INTERNAL.customSwTarget),
     theme: readRawSetting('theme', DEFAULT_SETTINGS_INTERNAL.theme),
+    examDeadline: readRawSetting('examDeadline', DEFAULT_SETTINGS_INTERNAL.examDeadline),
   };
 }
 
@@ -308,7 +310,8 @@ export function saveGeneratedLrGroup(group: LRStimulusGroup): void {
   ).run(group.id, group.part, group.section, group.packId, JSON.stringify(group));
 }
 
-export function listSpeakingTasks(testNumber?: number): SpeakingTaskSpec[] {
+export function listSpeakingTasks(testNumber?: number, mode?: string): SpeakingTaskSpec[] {
+  if (mode === 'practice') return getSpeakingPracticeTasks();
   if (testNumber && testNumber > 1) {
     return getSpeakingTasksForTest(testNumber);
   }
@@ -325,7 +328,8 @@ export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
   ).run(task.id, task.packId, task.questionNumber, JSON.stringify(task));
 }
 
-export function listWritingTasks(testNumber?: number): WritingTaskSpec[] {
+export function listWritingTasks(testNumber?: number, mode?: string): WritingTaskSpec[] {
+  if (mode === 'practice') return getWritingPracticeTasks();
   if (testNumber && testNumber > 1) {
     return getWritingTasksForTest(testNumber);
   }

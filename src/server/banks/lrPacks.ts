@@ -1,5 +1,5 @@
 import type { LRStimulusGroup, LRQuestionItem } from '../../shared/types';
-import { SEED_LR_GROUPS } from '../seedBank';
+import { EXTENDED_LR_GROUPS } from './lrBankData';
 
 export interface AssembleLrOptions {
   testNumber?: number;
@@ -10,26 +10,19 @@ export interface AssembleLrOptions {
   count?: number;
 }
 
-const TEST_THEMES = [
-  { city: 'Milan', focus: 'Sustainable Engineering & Bovisa Campus', company: 'Polimi Innovations' },
-  { city: 'Turin', focus: 'Automotive Propulsion & Aerospace Systems', company: 'AeroTech Italia' },
-  { city: 'Genoa', focus: 'Maritime Logistics & Automated Ports', company: 'Ligurian Shipping Consortium' },
-  { city: 'Bologna', focus: 'Packaging Automation & Industrial Robotics', company: 'Emilia Robotics S.p.A.' },
-  { city: 'Rome', focus: 'Telecommunications & Cloud Infrastructure', company: 'EuroNet Fiber' },
-  { city: 'Florence', focus: 'Industrial Design & Architectural Restoration', company: 'Tuscan Design Works' },
-  { city: 'Munich', focus: 'Renewable Smart Grids & Battery Storage', company: 'Bavaria Energy Labs' },
-  { city: 'Zurich', focus: 'Precision Instruments & Biomedical Sensors', company: 'Helvetia BioTech' },
-  { city: 'Dublin', focus: 'Software Cloud QA & Distributed Databases', company: 'Celtic Cloud Solutions' },
-  { city: 'London', focus: 'International Supply Chain & FinTech Audits', company: 'Global Financial Logistics' },
-];
-
 export function assembleLrTest(
   basePool: LRStimulusGroup[],
   options: AssembleLrOptions
 ): LRStimulusGroup[] {
   const testNumber = Math.max(1, Math.min(10, options.testNumber || 1));
-  const theme = TEST_THEMES[testNumber - 1];
   const tag = `t${testNumber}`;
+
+  // Merge DB/seed groups with the extended 10-test bank (preserving any custom AI-generated groups)
+  const seenIds = new Set(basePool.map((g) => g.id));
+  const combinedPool: LRStimulusGroup[] = [
+    ...basePool,
+    ...EXTENDED_LR_GROUPS.filter((g) => !seenIds.has(g.id)),
+  ];
 
   let blueprint: Record<number, number>;
 
@@ -56,10 +49,12 @@ export function assembleLrTest(
       blueprint[p] = idx === options.parts!.length - 1 ? total - perPart * idx : perPart;
     });
   } else if (options.part) {
-    // Single part drill
-    const pool = basePool.filter((g) => g.part === options.part);
+    // Single part drill — rotate starting item by testNumber so Tests 1..10 differ
+    const pool = combinedPool.filter((g) => g.part === options.part);
+    const offset = pool.length > 0 ? (testNumber - 1) % pool.length : 0;
+    const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
     let qSeq = 1;
-    return pool.map((g, gIdx) => ({
+    return rotated.map((g, gIdx) => ({
       ...g,
       id: `${g.id}-${tag}-${gIdx + 1}`,
       questions: g.questions.map((q) => {
@@ -82,12 +77,14 @@ export function assembleLrTest(
   for (const p of [1, 2, 3, 4, 5, 6, 7] as const) {
     const needed = blueprint[p] || 0;
     if (needed <= 0) continue;
-    const pool = basePool.filter((g) => g.part === p);
+    const pool = combinedPool.filter((g) => g.part === p);
     if (!pool.length) continue;
 
     let collected = 0;
-    // Offset starter cycle by testNumber to give each test a unique starting sequence
-    let cycle = (testNumber - 1) * 2;
+    // Use testNumber - 1 (not * 2) so every test 1..10 starts on a distinct group!
+    // For Part 5 (1 Q per group), advance by 3 per test so 5-question slices don't overlap between Test 1 and Test 2
+    const stride = p === 5 ? 3 : 1;
+    let cycle = ((testNumber - 1) * stride) % pool.length;
 
     while (collected < needed) {
       const template = pool[cycle % pool.length];
