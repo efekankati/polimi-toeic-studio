@@ -80,6 +80,8 @@ export default function SpeakingSimulator({
 
   const recorderRef = useRef<SafariAudioRecorder | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sequenceGenRef = useRef(0);
+  const resultRef = useRef<HTMLDivElement | null>(null);
   const sessionKey =
     mode === 'mock'
       ? `speaking_mock_t${testNumber}`
@@ -147,9 +149,20 @@ export default function SpeakingSimulator({
     }, 1000);
   }
 
+  useEffect(() => {
+    if (evaluation) {
+      setTimeout(() => {
+        resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    }
+  }, [evaluation]);
+
   async function startAutomatedEtsSequence() {
     if (!activeTask) return;
+    const gen = ++sequenceGenRef.current;
     unlockSafariAudio();
+    stopAllTimers();
+    stopAllSpeech();
     setErrorMsg('');
     setEvaluation(null);
     if (recording?.objectUrl) {
@@ -163,35 +176,47 @@ export default function SpeakingSimulator({
       await new Promise<void>((resolve) => {
         runCountdown(activeTask.infoReadSeconds!, resolve);
       });
+      if (sequenceGenRef.current !== gen) return;
     }
 
-    // Step 2: Spoken Prompt Playback (Played TWICE on Q10 per official ETS rules!)
+    // Step 2: Spoken Prompt Playback (HD TTS if API key is configured, played TWICE on Q10)
     if (activeTask.audioPromptScript) {
       setPhase('playing_prompt');
       await playPromptOrScript({
         script: activeTask.audioPromptScript,
         accent: activeTask.accent || 'US',
         repeatCount: activeTask.playPromptTwice ? 2 : 1,
+        useHdTts: settings.hasApiKey,
       });
+      if (sequenceGenRef.current !== gen) return;
     }
 
     // Step 3: Preparation Countdown
     setPhase('prep');
     runCountdown(activeTask.prepSeconds, () => {
+      if (sequenceGenRef.current !== gen) return;
       beginRecordingWindow();
     });
   }
 
   async function beginRecordingWindow() {
     if (!activeTask) return;
+    // Cancel any running prompt TTS, audio cue, countdown, or previous recorder immediately
+    sequenceGenRef.current++;
     stopAllTimers();
-    playExamBeep(880, 0.2);
+    stopAllSpeech();
+    if (recorderRef.current) {
+      recorderRef.current.cancel();
+      recorderRef.current = null;
+    }
+    setErrorMsg('');
 
     try {
       const rec = new SafariAudioRecorder();
       recorderRef.current = rec;
       await rec.start((bars) => setWaveform(bars));
       setPhase('recording');
+      playExamBeep(880, 0.14);
 
       runCountdown(activeTask.speakSeconds, () => {
         finishRecordingWindow();
@@ -412,20 +437,27 @@ export default function SpeakingSimulator({
           <p className="text-sm sm:text-[15px] font-medium text-slate-700 dark:text-slate-200 leading-relaxed">
             {activeTask.promptText}
           </p>
-          {activeTask.audioPromptScript && (
+          {(activeTask.audioPromptScript || activeTask.readAloudText) && (
             <button
               type="button"
               onClick={() =>
                 playPromptOrScript({
-                  script: activeTask.audioPromptScript!,
+                  script: (activeTask.audioPromptScript || activeTask.readAloudText)!,
                   accent: activeTask.accent || 'US',
                   repeatCount: activeTask.playPromptTwice ? 2 : 1,
+                  useHdTts: settings.hasApiKey,
                 })
               }
               className="ios-btn-secondary px-3 py-1.5 min-h-[36px] text-xs shrink-0"
             >
               <Volume2 className="w-4 h-4" />
-              <span>{activeTask.playPromptTwice ? 'Play 2×' : 'Listen'}</span>
+              <span>
+                {activeTask.playPromptTwice
+                  ? 'Listen 2× (HD)'
+                  : settings.hasApiKey
+                  ? 'Listen (HD TTS)'
+                  : 'Listen'}
+              </span>
             </button>
           )}
         </div>
@@ -698,14 +730,16 @@ export default function SpeakingSimulator({
 
       {/* Multi-Agent Result Sheet */}
       {evaluation && (
-        <MultiAgentResultSheet
-          evaluation={evaluation}
-          settings={settings}
-          onRetry={() => {
-            setPhase('idle');
-            setEvaluation(null);
-          }}
-        />
+        <div ref={resultRef}>
+          <MultiAgentResultSheet
+            evaluation={evaluation}
+            settings={settings}
+            onRetry={() => {
+              setPhase('idle');
+              setEvaluation(null);
+            }}
+          />
+        </div>
       )}
     </div>
   );
