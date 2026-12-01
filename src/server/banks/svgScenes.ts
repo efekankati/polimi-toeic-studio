@@ -220,6 +220,189 @@ export const SVG_SCENE_AUDITORIUM = `<svg viewBox="0 0 640 360" xmlns="http://ww
   <rect x="85" y="298" width="470" height="62" rx="10" fill="#0F172A"/>
 </svg>`;
 
+export const SVG_SCENE_HOTEL_LOBBY = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="360" fill="#FFFBEB"/>
+  <rect y="268" width="640" height="92" fill="#E7E5E4"/>
+  <!-- Clocks on wall -->
+  <circle cx="140" cy="78" r="24" fill="#FFFFFF" stroke="#475569" stroke-width="4"/>
+  <line x1="140" y1="78" x2="140" y2="62" stroke="#1E293B" stroke-width="3"/>
+  <line x1="140" y1="78" x2="152" y2="78" stroke="#1E293B" stroke-width="3"/>
+  <circle cx="220" cy="78" r="24" fill="#FFFFFF" stroke="#475569" stroke-width="4"/>
+  <line x1="220" y1="78" x2="220" y2="64" stroke="#1E293B" stroke-width="3"/>
+  <line x1="220" y1="78" x2="208" y2="84" stroke="#1E293B" stroke-width="3"/>
+  <!-- Reception counter -->
+  <rect x="80" y="198" width="260" height="70" rx="6" fill="#78350F"/>
+  <circle cx="210" cy="148" r="19" fill="#1E293B"/>
+  <path d="M182 198 C182 170 238 170 238 198 Z" fill="#0F766E"/>
+  <!-- Bellhop cart with luggage -->
+  <rect x="430" y="248" width="135" height="14" rx="4" fill="#D97706"/>
+  <path d="M442 248 L442 115 Q498 85 554 115 L554 248" fill="none" stroke="#F59E0B" stroke-width="6"/>
+  <circle cx="452" cy="270" r="10" fill="#334155"/>
+  <circle cx="542" cy="270" r="10" fill="#334155"/>
+  <rect x="462" y="192" width="44" height="56" rx="5" fill="#1D4ED8"/>
+  <rect x="510" y="206" width="34" height="42" rx="5" fill="#DC2626"/>
+</svg>`;
+
+export const SVG_SCENE_ROOFTOP_SOLAR = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="235" fill="#BAE6FD"/>
+  <circle cx="555" cy="65" r="32" fill="#FACC15"/>
+  <rect y="235" width="640" height="125" fill="#CBD5E1"/>
+  <!-- Angled solar arrays -->
+  <polygon points="65,235 195,235 225,165 95,165" fill="#1E3A8A" stroke="#93C5FD" stroke-width="3"/>
+  <line x1="138" y1="165" x2="108" y2="235" stroke="#93C5FD" stroke-width="2"/>
+  <line x1="182" y1="165" x2="152" y2="235" stroke="#93C5FD" stroke-width="2"/>
+  <polygon points="245,235 375,235 405,165 275,165" fill="#1E3A8A" stroke="#93C5FD" stroke-width="3"/>
+  <line x1="318" y1="165" x2="288" y2="235" stroke="#93C5FD" stroke-width="2"/>
+  <!-- Technician inspecting inverter -->
+  <rect x="485" y="148" width="68" height="87" rx="6" fill="#64748B"/>
+  <circle cx="435" cy="142" r="19" fill="#1E293B"/>
+  <path d="M414 135 Q435 112 456 135 Z" fill="#F97316"/>
+  <rect x="416" y="164" width="38" height="75" rx="8" fill="#0284C7"/>
+  <rect x="458" y="182" width="24" height="18" rx="3" fill="#22C55E"/>
+</svg>`;
+
+export const SVG_SCENE_PHARMACY = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="360" fill="#ECFEFF"/>
+  <rect y="270" width="640" height="90" fill="#E2E8F0"/>
+  <!-- Medicine shelves -->
+  <rect x="55" y="48" width="240" height="150" rx="6" fill="#FFFFFF" stroke="#94A3B8" stroke-width="3"/>
+  <line x1="55" y1="98" x2="295" y2="98" stroke="#CBD5E1" stroke-width="4"/>
+  <line x1="55" y1="148" x2="295" y2="148" stroke="#CBD5E1" stroke-width="4"/>
+  <rect x="75" y="68" width="22" height="28" rx="3" fill="#06B6D4"/>
+  <rect x="108" y="68" width="22" height="28" rx="3" fill="#10B981"/>
+  <rect x="142" y="68" width="22" height="28" rx="3" fill="#3B82F6"/>
+  <rect x="85" y="118" width="26" height="28" rx="3" fill="#F59E0B"/>
+  <rect x="122" y="118" width="26" height="28" rx="3" fill="#8B5CF6"/>
+  <!-- Green pharmacy cross -->
+  <rect x="485" y="48" width="18" height="54" fill="#10B981"/>
+  <rect x="467" y="66" width="54" height="18" fill="#10B981"/>
+  <!-- Counter & pharmacist -->
+  <rect x="315" y="205" width="250" height="65" rx="6" fill="#0F766E"/>
+  <circle cx="425" cy="148" r="20" fill="#334155"/>
+  <path d="M395 205 C395 172 455 172 455 205 Z" fill="#FFFFFF" stroke="#94A3B8" stroke-width="3"/>
+</svg>`;
+
+export const SVG_SCENE_BICYCLE_RACK = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="255" fill="#DCFCE7"/>
+  <rect y="255" width="640" height="105" fill="#94A3B8"/>
+  <!-- Modern office facade -->
+  <rect x="55" y="28" width="310" height="227" fill="#E2E8F0" stroke="#64748B" stroke-width="3"/>
+  <rect x="82" y="55" width="70" height="55" fill="#38BDF8"/>
+  <rect x="175" y="55" width="70" height="55" fill="#38BDF8"/>
+  <rect x="268" y="55" width="70" height="55" fill="#38BDF8"/>
+  <!-- Bike docking station & bicycles -->
+  <circle cx="425" cy="242" r="26" fill="none" stroke="#1E293B" stroke-width="5"/>
+  <circle cx="498" cy="242" r="26" fill="none" stroke="#1E293B" stroke-width="5"/>
+  <polyline points="425,242 455,202 498,242 472,202 425,242" fill="none" stroke="#16A34A" stroke-width="5"/>
+  <rect x="555" y="155" width="38" height="100" rx="6" fill="#0F172A"/>
+  <rect x="563" y="170" width="22" height="28" fill="#22C55E"/>
+</svg>`;
+
+export const SVG_SCENE_SERVER_ROOM = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="360" fill="#0F172A"/>
+  <rect y="280" width="640" height="80" fill="#1E293B"/>
+  <!-- Server racks with status LEDs -->
+  <rect x="65" y="42" width="115" height="238" rx="6" fill="#334155" stroke="#475569" stroke-width="3"/>
+  <rect x="205" y="42" width="115" height="238" rx="6" fill="#334155" stroke="#475569" stroke-width="3"/>
+  <rect x="465" y="42" width="115" height="238" rx="6" fill="#334155" stroke="#475569" stroke-width="3"/>
+  <circle cx="88" cy="72" r="4" fill="#22C55E"/>
+  <circle cx="104" cy="72" r="4" fill="#22C55E"/>
+  <circle cx="88" cy="112" r="4" fill="#38BDF8"/>
+  <circle cx="228" cy="72" r="4" fill="#22C55E"/>
+  <circle cx="228" cy="112" r="4" fill="#FACC15"/>
+  <circle cx="488" cy="72" r="4" fill="#22C55E"/>
+  <!-- Network engineer holding laptop -->
+  <circle cx="388" cy="145" r="20" fill="#E2E8F0"/>
+  <rect x="366" y="170" width="44" height="110" rx="8" fill="#0284C7"/>
+  <polygon points="335,205 375,205 382,185 342,185" fill="#94A3B8"/>
+</svg>`;
+
+export const SVG_SCENE_PORT_CRANE = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="225" fill="#E0F2FE"/>
+  <rect y="225" width="640" height="65" fill="#0284C7"/>
+  <rect y="290" width="640" height="70" fill="#94A3B8"/>
+  <!-- Cargo ship hull & stacked containers -->
+  <polygon points="55,225 385,225 360,262 80,262" fill="#1E293B"/>
+  <rect x="95" y="182" width="68" height="43" fill="#DC2626"/>
+  <rect x="168" y="182" width="68" height="43" fill="#2563EB"/>
+  <rect x="242" y="182" width="68" height="43" fill="#16A34A"/>
+  <rect x="132" y="138" width="68" height="43" fill="#F59E0B"/>
+  <!-- Port gantry crane -->
+  <rect x="468" y="48" width="22" height="242" fill="#EA580C"/>
+  <rect x="295" y="58" width="245" height="16" fill="#EA580C"/>
+  <line x1="345" y1="74" x2="345" y2="142" stroke="#334155" stroke-width="4"/>
+  <rect x="315" y="142" width="62" height="36" fill="#0D9488"/>
+</svg>`;
+
+export const SVG_SCENE_BAKERY_COUNTER = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="360" fill="#FEF3C7"/>
+  <rect y="272" width="640" height="88" fill="#D6D3D1"/>
+  <!-- Menu chalkboard -->
+  <rect x="85" y="34" width="220" height="88" rx="6" fill="#1E293B" stroke="#78350F" stroke-width="4"/>
+  <line x1="110" y1="62" x2="245" y2="62" stroke="#F8FAFC" stroke-width="4"/>
+  <line x1="110" y1="88" x2="215" y2="88" stroke="#FACC15" stroke-width="4"/>
+  <!-- Glass pastry display case -->
+  <rect x="95" y="175" width="310" height="97" rx="8" fill="#E0F2FE" stroke="#78350F" stroke-width="5"/>
+  <ellipse cx="155" cy="225" rx="24" ry="12" fill="#D97706"/>
+  <ellipse cx="235" cy="225" rx="24" ry="12" fill="#B45309"/>
+  <ellipse cx="315" cy="225" rx="24" ry="12" fill="#F59E0B"/>
+  <!-- Baker in apron -->
+  <circle cx="485" cy="142" r="20" fill="#334155"/>
+  <rect x="462" y="168" width="46" height="104" rx="8" fill="#FFFFFF" stroke="#94A3B8" stroke-width="3"/>
+</svg>`;
+
+export const SVG_SCENE_CONFERENCE_FOYER = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="360" fill="#F8FAFC"/>
+  <rect y="268" width="640" height="92" fill="#CBD5E1"/>
+  <!-- Roll-up conference banner -->
+  <rect x="78" y="52" width="108" height="205" rx="4" fill="#1D4ED8"/>
+  <rect x="92" y="78" width="80" height="16" fill="#FFFFFF"/>
+  <rect x="92" y="108" width="60" height="10" fill="#93C5FD"/>
+  <line x1="68" y1="258" x2="196" y2="258" stroke="#334155" stroke-width="6"/>
+  <!-- Registration table with lanyards -->
+  <rect x="250" y="205" width="295" height="63" rx="6" fill="#1E293B"/>
+  <rect x="285" y="188" width="38" height="17" rx="3" fill="#FACC15"/>
+  <rect x="340" y="188" width="38" height="17" rx="3" fill="#38BDF8"/>
+  <!-- Staff & attendee -->
+  <circle cx="455" cy="148" r="19" fill="#334155"/>
+  <path d="M430 205 C430 175 480 175 480 205 Z" fill="#0EA5E9"/>
+</svg>`;
+
+export const SVG_SCENE_TRAIN_INTERIOR = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="360" fill="#E2E8F0"/>
+  <!-- Train panoramic window -->
+  <rect x="65" y="48" width="265" height="135" rx="18" fill="#BAE6FD" stroke="#475569" stroke-width="6"/>
+  <polygon points="85,180 155,115 225,180" fill="#86EFAC"/>
+  <!-- Overhead luggage rack with bag -->
+  <line x1="45" y1="26" x2="595" y2="26" stroke="#64748B" stroke-width="6"/>
+  <rect x="395" y="4" width="85" height="22" rx="4" fill="#334155"/>
+  <!-- High-back train seats & passenger working -->
+  <rect x="95" y="195" width="75" height="125" rx="12" fill="#1E3A8A"/>
+  <rect x="255" y="195" width="75" height="125" rx="12" fill="#1E3A8A"/>
+  <rect x="172" y="242" width="82" height="12" rx="4" fill="#94A3B8"/>
+  <circle cx="145" cy="168" r="19" fill="#0F172A"/>
+  <polygon points="175,242 218,242 225,218 182,218" fill="#475569"/>
+</svg>`;
+
+export const SVG_SCENE_DESIGN_STUDIO = `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="360" fill="#FDF4FF"/>
+  <rect y="272" width="640" height="88" fill="#E2E8F0"/>
+  <!-- Pinboard with color swatches & sketches -->
+  <rect x="60" y="38" width="225" height="145" rx="6" fill="#FED7AA" stroke="#9A3412" stroke-width="4"/>
+  <rect x="82" y="58" width="48" height="48" fill="#FFFFFF"/>
+  <rect x="145" y="62" width="42" height="52" fill="#38BDF8"/>
+  <rect x="202" y="56" width="52" height="44" fill="#F43F5E"/>
+  <rect x="95" y="120" width="75" height="42" fill="#FEF08A"/>
+  <!-- Drafting table & 3D architectural model -->
+  <rect x="295" y="215" width="275" height="18" rx="4" fill="#475569"/>
+  <rect x="325" y="233" width="14" height="65" fill="#334155"/>
+  <rect x="525" y="233" width="14" height="65" fill="#334155"/>
+  <rect x="345" y="172" width="55" height="43" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+  <rect x="405" y="152" width="38" height="63" fill="#E2E8F0" stroke="#94A3B8" stroke-width="2"/>
+  <circle cx="505" cy="152" r="20" fill="#1E293B"/>
+  <path d="M478 215 C478 182 532 182 532 215 Z" fill="#9333EA"/>
+</svg>`;
+
 export const ALL_SVG_SCENES = [
   SVG_SCENE_BOARDROOM,
   SVG_SCENE_WAREHOUSE,
@@ -231,4 +414,14 @@ export const ALL_SVG_SCENES = [
   SVG_SCENE_CONSTRUCTION,
   SVG_SCENE_RETAIL,
   SVG_SCENE_AUDITORIUM,
+  SVG_SCENE_HOTEL_LOBBY,
+  SVG_SCENE_ROOFTOP_SOLAR,
+  SVG_SCENE_PHARMACY,
+  SVG_SCENE_BICYCLE_RACK,
+  SVG_SCENE_SERVER_ROOM,
+  SVG_SCENE_PORT_CRANE,
+  SVG_SCENE_BAKERY_COUNTER,
+  SVG_SCENE_CONFERENCE_FOYER,
+  SVG_SCENE_TRAIN_INTERIOR,
+  SVG_SCENE_DESIGN_STUDIO,
 ];

@@ -125,7 +125,16 @@ export default function TengSprintSimulator({
         ]}
         summary={pastSummary}
         activeCheckpoint={activeCheckpointData}
-        onStart={() => setInBriefing(false)}
+        onStart={async () => {
+          if (activeCheckpointData) {
+            await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
+            setActiveCheckpointData(null);
+            setAnswers({});
+            setRevealed({});
+            setSecondsLeft(15 * 60);
+          }
+          setInBriefing(false);
+        }}
         onResumeCheckpoint={() => {
           setInBriefing(false);
         }}

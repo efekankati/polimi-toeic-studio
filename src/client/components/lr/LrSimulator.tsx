@@ -420,7 +420,14 @@ export default function LrSimulator({
         ]}
         summary={pastSummary}
         activeCheckpoint={activeCheckpointData}
-        onStart={() => setInBriefing(false)}
+        onStart={async () => {
+          if (activeCheckpointData) {
+            await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
+            setActiveCheckpointData(null);
+            await loadBank(true);
+          }
+          setInBriefing(false);
+        }}
         onResumeCheckpoint={() => {
           setInBriefing(false);
         }}

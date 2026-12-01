@@ -251,8 +251,73 @@ const INTERVIEW_QUESTIONS: Array<{
   },
 ];
 
-export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
+const MINI_OPINIONS = [
+  'Do you agree or disagree that engineering courses should replace timed written exams with open-book design projects? Give specific reasons and examples.',
+  'Some commuters prefer living in a lively city center in a small apartment, while others prefer a larger home in a quiet suburb. Which option do you prefer and why?',
+  'Should companies ban internal work emails and instant messages outside official business hours? Support your opinion with clear examples.',
+  'Is it better for university libraries to invest most of their budget in digital e-books and journals or in physical quiet study spaces? Explain your view.',
+  'When learning a foreign language for your career, is speaking fluency more important than grammatical accuracy? Support your answer.',
+  'Some teams hold short fifteen-minute stand-up meetings every morning, while others meet only once a week. Which approach helps teams work better, and why?',
+  'Do you think cities should make public buses and trams completely free for all residents to reduce car traffic? Give reasons for your position.',
+  'When buying electronics or appliances, do you prefer adopting the newest technology right away or waiting until products have been tested on the market? Why?',
+  'Should graduate students be required to teach at least one undergraduate lab tutorial during their master’s program? Explain why or why not.',
+  'Some companies reward employees with extra vacation days rather than cash bonuses for completing major projects. Which reward would motivate you more, and why?',
+];
+
+const SCENE_LABELS = [
+  'Corporate Boardroom Presentation',
+  'Warehouse Inventory Inspection',
+  'Co-Working Café Discussion',
+  'High-Speed Railway Platform',
+  'Biomedical Research Laboratory',
+  'Airport Departure Gate B12',
+  'University Reading Library',
+  'Tower Crane Construction Site',
+  'Retail Store Checkout Counter',
+  'Tech Summit Main Auditorium',
+  'Hotel Reception & Bellhop Cart',
+  'Rooftop Solar Inverter Check',
+  'Community Pharmacy Counter',
+  'Office Bike-Share Docking Station',
+  'Data Center Server Racks',
+  'Container Ship & Port Gantry Crane',
+  'Artisan Bakery Glass Display',
+  'Conference Foyer Registration Desk',
+  'Express Train Passenger Coach',
+  'Architectural Model Design Studio',
+];
+
+export function getSpeakingTasksForTest(testNum: number, mode?: string): SpeakingTaskSpec[] {
   const t = Math.max(1, Math.min(10, testNum));
+
+  if (mode === 'mini') {
+    // Build a 5-task Express Mini-Test that has ZERO overlap with Full Speaking Mock Test `t`!
+    const altTest = (t % 10) + 1;
+    const baseAlt = getSpeakingTasksForTest(altTest, 'mock');
+    const q2 = baseAlt.find((x) => x.questionNumber === 2)!;
+    const q4 = baseAlt.find((x) => x.questionNumber === 4)!;
+    const q7 = baseAlt.find((x) => x.questionNumber === 7)!;
+    const q9 = baseAlt.find((x) => x.questionNumber === 9)!;
+    const q11Base = baseAlt.find((x) => x.questionNumber === 11)!;
+    const miniPack = `speaking-mini-${t}`;
+
+    return [
+      { ...q2, id: `spk-mini-t${t}-q1`, packId: miniPack, questionNumber: 1, title: `Mini Q1 • Read Aloud (Mini-Test ${t})` },
+      { ...q4, id: `spk-mini-t${t}-q3`, packId: miniPack, questionNumber: 3, title: `Mini Q2 • Describe a Picture (Mini-Test ${t})` },
+      { ...q7, id: `spk-mini-t${t}-q6`, packId: miniPack, questionNumber: 6, title: `Mini Q3 • Interview Response (Mini-Test ${t})` },
+      { ...q9, id: `spk-mini-t${t}-q9`, packId: miniPack, questionNumber: 9, title: `Mini Q4 • Schedule Verification (Mini-Test ${t})` },
+      {
+        ...q11Base,
+        id: `spk-mini-t${t}-q11`,
+        packId: miniPack,
+        questionNumber: 11,
+        title: `Mini Q5 • Express an Opinion (Mini-Test ${t})`,
+        promptText: MINI_OPINIONS[t - 1],
+        audioPromptScript: MINI_OPINIONS[t - 1],
+      },
+    ];
+  }
+
   const packId = `speaking-pack-${t}`;
 
   // If Test 1, return curated base tasks with updated packId
@@ -267,16 +332,19 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
   const agenda = AGENDAS[t - 1];
   const opinion = OPINIONS[t - 1];
   const interview = INTERVIEW_QUESTIONS[t - 1];
-  const q3Scene = ALL_SVG_SCENES[(t + 1) % ALL_SVG_SCENES.length];
-  const q4Scene = ALL_SVG_SCENES[(t + 4) % ALL_SVG_SCENES.length];
+  const q3Idx = ((t - 1) * 2) % ALL_SVG_SCENES.length;
+  const q4Idx = ((t - 1) * 2 + 1) % ALL_SVG_SCENES.length;
+  const q3Scene = ALL_SVG_SCENES[q3Idx];
+  const q4Scene = ALL_SVG_SCENES[q4Idx];
 
   // Dynamically extract tailored Q8/Q9/Q10 details from this test's specific agenda
   const keynoteRow = agenda.rows[1];
   const morningWorkshopRow = agenda.rows[2];
   const afternoonWorkshopRow = agenda.rows[5];
 
-  const q8Caller = `Hi, I am planning to arrive around ${keynoteRow[0].split('–')[0].trim()}. What is the opening keynote lecture, and who is delivering it?`;
-  const q8Ref = `The opening keynote is "${keynoteRow[1].replace(/^Keynote:\s*/i, '')}" delivered by ${keynoteRow[2]} from ${keynoteRow[0]} in ${keynoteRow[3]}.`;
+  const eventShortName = agenda.title.split('—')[0].trim();
+  const q8Caller = `Hi, I am calling about the ${eventShortName} and planning to arrive around ${keynoteRow[0].split('–')[0].trim()}. What is the opening keynote session, and who is presenting it?`;
+  const q8Ref = `The opening keynote at the ${eventShortName} is "${keynoteRow[1].replace(/^Keynote:\s*/i, '')}" delivered by ${keynoteRow[2]} from ${keynoteRow[0]} in ${keynoteRow[3]}.`;
 
   const q9Caller = `I heard that "${morningWorkshopRow[1]}" scheduled for ${morningWorkshopRow[0]} was cancelled. Could you confirm if that is still taking place?`;
   const q9Ref = `No, it has not been cancelled—"${morningWorkshopRow[1]}" with ${morningWorkshopRow[2]} is still scheduled from ${morningWorkshopRow[0]} in ${morningWorkshopRow[3]}. ${agenda.footerNote}`;
@@ -318,12 +386,11 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       packId,
       questionNumber: 3,
       category: 'describe_picture',
-      title: `Q3 • Describe a Picture (Scene A — Test ${t})`,
+      title: `Q3 • Describe a Picture (${SCENE_LABELS[q3Idx]} — Test ${t})`,
       prepSeconds: 45,
       speakSeconds: 30,
       maxRubricScore: 3,
-      promptText:
-        'Describe the picture on your screen in as much detail as you can. You will have 45 seconds to prepare your response and 30 seconds to speak.',
+      promptText: `Describe the "${SCENE_LABELS[q3Idx]}" scene on your screen in detail (45s prep, 30s speak). Cover the location, people’s actions, and foreground/background objects.`,
       svgScene: q3Scene,
     },
     {
@@ -331,12 +398,11 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       packId,
       questionNumber: 4,
       category: 'describe_picture',
-      title: `Q4 • Describe a Picture (Scene B — Test ${t})`,
+      title: `Q4 • Describe a Picture (${SCENE_LABELS[q4Idx]} — Test ${t})`,
       prepSeconds: 45,
       speakSeconds: 30,
       maxRubricScore: 3,
-      promptText:
-        'Describe the picture on your screen in as much detail as you can. Mention the setting, the main people or objects, and background details.',
+      promptText: `Describe the "${SCENE_LABELS[q4Idx]}" scene on your screen in detail (45s prep, 30s speak). Mention the overall setting, key equipment or items, and spatial relationships.`,
       svgScene: q4Scene,
     },
     {
