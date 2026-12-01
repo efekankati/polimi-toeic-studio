@@ -194,7 +194,8 @@ app.get('/api/bank/lr', (req, res) => {
 
 app.get('/api/bank/speaking', (req, res) => {
   const testNumber = req.query.testNumber ? Number(req.query.testNumber) : 1;
-  res.json({ tasks: listSpeakingTasks(testNumber), testNumber });
+  const mode = req.query.mode ? String(req.query.mode) : undefined;
+  res.json({ tasks: listSpeakingTasks(testNumber, mode), testNumber });
 });
 
 app.get('/api/bank/writing', (req, res) => {

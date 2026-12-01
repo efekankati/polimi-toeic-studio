@@ -91,6 +91,7 @@ export interface SpeakingTaskSpec {
   readAloudText?: string;
   svgScene?: string;
   scheduleTable?: VisualGraphicTable;
+  referenceAnswer?: string;
   accent?: ToeicAccent;
 }
 

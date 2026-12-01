@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { LRPart, LRStimulusGroup, LRQuestionItem } from '../../../shared/types';
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
-import { playPromptOrScript, stopAllSpeech } from '../../utils/safariAudio';
+import { playPromptOrScript, stopAllSpeech, unlockSafariAudio } from '../../utils/safariAudio';
 import TestBriefingCard from '../common/TestBriefingCard';
 import ResultBreakdownChart from '../common/ResultBreakdownChart';
 
@@ -268,28 +268,42 @@ export default function LrSimulator({
 
   async function handlePlayAudio(group: LRStimulusGroup) {
     if (!group.audioScript) return;
+    unlockSafariAudio();
     setPlayedOnce((prev) => ({ ...prev, [group.id]: true }));
     const cachedUrl = customAudioUrls[group.id] || group.ttsAudioUrl;
-    const res = await playPromptOrScript({
-      audioUrl: cachedUrl,
-      script: group.audioScript,
-      accent: group.accent || 'US',
-      useHdTts: hasApiKey,
-    });
-    if (res.audioUrl && !customAudioUrls[group.id]) {
-      setCustomAudioUrls((prev) => ({ ...prev, [group.id]: res.audioUrl! }));
+    if (!cachedUrl && hasApiKey) setTtsLoadingId(group.id);
+    try {
+      const res = await playPromptOrScript({
+        audioUrl: cachedUrl,
+        script: group.audioScript,
+        accent: group.accent || 'US',
+        useHdTts: hasApiKey,
+      });
+      if (res.audioUrl && !customAudioUrls[group.id]) {
+        setCustomAudioUrls((prev) => ({ ...prev, [group.id]: res.audioUrl! }));
+      }
+      if (res.error) {
+        setStatusMsg(`HD TTS fallback (${res.error}) — played via browser voice.`);
+      }
+    } finally {
+      setTtsLoadingId((cur) => (cur === group.id ? null : cur));
     }
   }
 
   async function handleGenerateGeminiTts(group: LRStimulusGroup) {
     if (!group.audioScript) return;
+    unlockSafariAudio();
     setTtsLoadingId(group.id);
     setStatusMsg('');
     try {
       const res = await clientApi.synthesizeTts(group.audioScript, group.accent || 'US');
       setCustomAudioUrls((prev) => ({ ...prev, [group.id]: res.audioUrl }));
       setStatusMsg(res.fromCache ? 'Loaded TTS from disk cache ($0)!' : 'Synthesized & cached TTS to disk!');
-      await playPromptOrScript({ audioUrl: res.audioUrl, script: group.audioScript });
+      await playPromptOrScript({
+        audioUrl: res.audioUrl,
+        script: group.audioScript,
+        accent: group.accent || 'US',
+      });
     } catch (err: unknown) {
       setStatusMsg(err instanceof Error ? err.message : 'TTS error');
     } finally {
@@ -766,12 +780,19 @@ export default function LrSimulator({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
+                      disabled={ttsLoadingId === activeGroup.id}
                       onClick={() => handlePlayAudio(activeGroup)}
                       className="ios-btn-primary text-xs px-4 py-2"
                     >
-                      <Volume2 className="w-4 h-4" />
+                      {ttsLoadingId === activeGroup.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
                       <span>
-                        {playedOnce[activeGroup.id]
+                        {ttsLoadingId === activeGroup.id
+                          ? `Loading HD (${activeGroup.accent || 'US'})...`
+                          : playedOnce[activeGroup.id]
                           ? `Replay Audio (${activeGroup.accent || 'US'})`
                           : hasApiKey
                           ? `Play HD TTS (${activeGroup.accent || 'US'})`

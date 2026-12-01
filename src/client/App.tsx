@@ -291,27 +291,35 @@ export default function App() {
                     await clientApi.deleteCheckpoint(key);
                     await loadBootstrap();
                   }}
-                  onLaunchLr={(mode, part, testNumber = 1) =>
+                  onLaunchLr={(mode, part, testNumber = 1, preset = 'mini25') =>
                     setActiveModule(
                       mode === 'mock'
                         ? {
                             kind: 'lr',
                             mode: 'mini',
-                            preset: 'mini25',
+                            preset,
                             testNumber,
                             durationMinutes: 15,
-                            title: `15-Min Quick Mini-Test • Test ${testNumber} (25 Q)`,
+                            title: `${
+                              preset === 'listening_mini'
+                                ? 'Listening 15-Min Mini-Test'
+                                : preset === 'reading_mini'
+                                ? 'Reading 15-Min Mini-Test'
+                                : '15-Min Quick Mini-Test'
+                            } • Test ${testNumber} (25 Q)`,
                           }
                         : { kind: 'lr', mode, part, testNumber }
                     )
                   }
-                  onLaunchSpeaking={(qNum) =>
-                    setActiveModule({ kind: 'speaking', mode: 'practice', qNum })
+                  onLaunchSpeaking={(qNum, mode = 'practice', testNumber = 1) =>
+                    setActiveModule({ kind: 'speaking', mode, qNum, testNumber })
                   }
-                  onLaunchWriting={(qNum) =>
-                    setActiveModule({ kind: 'writing', mode: 'practice', qNum })
+                  onLaunchWriting={(qNum, mode = 'practice', testNumber = 1) =>
+                    setActiveModule({ kind: 'writing', mode, qNum, testNumber })
                   }
-                  onLaunchTeng={() => setActiveModule({ kind: 'teng' })}
+                  onLaunchTeng={(testNumber = 1) =>
+                    setActiveModule({ kind: 'teng', testNumber })
+                  }
                   onOpenReview={() => setTab('review')}
                   onOpenSettings={() => setTab('settings')}
                 />

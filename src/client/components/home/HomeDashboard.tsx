@@ -23,9 +23,14 @@ interface Props {
   srsDueCount: number;
   onResumeCheckpoint: (cp: BootstrapResponse['activeCheckpoints'][number]) => void;
   onDiscardCheckpoint: (sessionKey: string) => void;
-  onLaunchLr: (mode: 'drill' | 'mock', part?: LRPart, testNumber?: number) => void;
-  onLaunchSpeaking: (qNum?: number) => void;
-  onLaunchWriting: (qNum?: number) => void;
+  onLaunchLr: (
+    mode: 'drill' | 'mock',
+    part?: LRPart,
+    testNumber?: number,
+    preset?: 'mini25' | 'listening_mini' | 'reading_mini'
+  ) => void;
+  onLaunchSpeaking: (qNum?: number, mode?: 'practice' | 'mini' | 'mock', testNumber?: number) => void;
+  onLaunchWriting: (qNum?: number, mode?: 'practice' | 'mini' | 'mock', testNumber?: number) => void;
   onLaunchTeng: (testNumber?: number) => void;
   onOpenReview: () => void;
   onOpenSettings: () => void;
@@ -115,6 +120,9 @@ export default function HomeDashboard({
   onOpenSettings,
 }: Props) {
   const [quickMiniTestNum, setQuickMiniTestNum] = useState(1);
+  const [quickMiniKind, setQuickMiniKind] = useState<
+    'mini25' | 'listening_mini' | 'reading_mini' | 'speaking_mini' | 'writing_mini' | 'teng'
+  >('mini25');
   const targets = resolvePolimiTargets(
     settings.polimiPreset,
     settings.customLrTarget,
@@ -276,24 +284,71 @@ export default function HomeDashboard({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3.5">
               <div className="w-12 h-12 rounded-2xl bg-[#007AFF] text-white flex items-center justify-center shrink-0 font-bold text-sm tabular-nums">
-                15m
+                {quickMiniKind === 'writing_mini' ? '25m' : quickMiniKind === 'speaking_mini' ? '8m' : '15m'}
               </div>
               <div>
                 <div className="font-bold text-[16px]">
-                  15-Min Quick TOEIC Mini-Test • Test {quickMiniTestNum} (25 Q)
+                  Quick Mini-Test • Test {quickMiniTestNum} (
+                  {quickMiniKind === 'mini25'
+                    ? 'L&R Balanced • 25 Q'
+                    : quickMiniKind === 'listening_mini'
+                    ? 'Listening Focus • 25 Q'
+                    : quickMiniKind === 'reading_mini'
+                    ? 'Reading Focus • 25 Q'
+                    : quickMiniKind === 'speaking_mini'
+                    ? 'Speaking Express • 5 Tasks'
+                    : quickMiniKind === 'writing_mini'
+                    ? 'Writing Express • 3 Tasks'
+                    : 'Polimi TENG • 30 Q'}
+                  )
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
-                  Pick any test edition (1–10) • Balanced slice across Parts 1–7 • Answer Key + Chart
+                  Pick any category &amp; distinct edition (1–10) • Answer Key + Score Chart
                 </div>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => onLaunchLr('mock', undefined, quickMiniTestNum)}
+              onClick={() => {
+                if (quickMiniKind === 'speaking_mini') {
+                  onLaunchSpeaking(1, 'mini', quickMiniTestNum);
+                } else if (quickMiniKind === 'writing_mini') {
+                  onLaunchWriting(1, 'mini', quickMiniTestNum);
+                } else if (quickMiniKind === 'teng') {
+                  onLaunchTeng(quickMiniTestNum);
+                } else {
+                  onLaunchLr('mock', undefined, quickMiniTestNum, quickMiniKind);
+                }
+              }}
               className="ios-btn-primary text-xs px-4 py-2"
             >
               Open Test {quickMiniTestNum} <ChevronRight className="w-4 h-4" />
             </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'mini25', label: 'L&R Balanced' },
+                { id: 'listening_mini', label: 'Listening' },
+                { id: 'reading_mini', label: 'Reading' },
+                { id: 'speaking_mini', label: 'Speaking Mini' },
+                { id: 'writing_mini', label: 'Writing Mini' },
+                { id: 'teng', label: 'Polimi TENG' },
+              ] as const
+            ).map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => setQuickMiniKind(k.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                  quickMiniKind === k.id
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                    : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300 hover:bg-black/5'
+                }`}
+              >
+                {k.label}
+              </button>
+            ))}
           </div>
           <div className="flex flex-wrap gap-1.5 pt-1">
             {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (

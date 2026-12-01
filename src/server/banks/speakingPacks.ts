@@ -1,5 +1,6 @@
 import type { SpeakingTaskSpec } from '../../shared/types';
 import { SEED_SPEAKING_TASKS } from '../seedBank';
+import { ALL_SVG_SCENES } from './svgScenes';
 
 export const SPEAKING_REFERENCE_ANSWERS: Record<string, string> = {
   // Test 1 (Milan Sustainable Engineering Forum)
@@ -161,17 +162,127 @@ const OPINIONS = [
   'Is it better for companies to invest heavily in continuous training for existing employees, or to hire new specialists whenever new technologies emerge? Support your opinion.',
 ];
 
+const READ_ALOUD_Q1 = [
+  '', // Test 1 uses SEED_SPEAKING_TASKS[0]
+  'Attention passengers on Platform 3. The 10:15 InterCity express train to Bologna and Florence will arrive in approximately ten minutes. Please stand behind the yellow safety line and have your validated digital tickets ready for inspection upon boarding.',
+  'Good morning, and thank you for calling AeroTech Customer Care. Our engineering support desk is open Monday through Friday from 8:00 A.M. to 6:00 P.M. For urgent warranty replacements, please have your serial number ready before speaking with a specialist.',
+  'Welcome to tonight’s broadcast of European Design Today. Later in the program, we will tour Milan’s newly renovated industrial district, interview three young robotics founders, and preview upcoming solar-powered transit prototypes.',
+  'Attention all exhibitors in Hall B. Before the trade show doors open at nine o’clock, please verify that all power cables are taped securely to the floor, display monitors are set to demonstration mode, and spare brochures are stacked neatly.',
+  'This is a weather advisory for regional commuters. Due to heavy mountain snowfall north of Turin, express bus routes 42 and 48 will operate on a twenty-minute delay throughout the morning rush hour. Rail services remain unaffected.',
+  'Welcome aboard Flight 408 to Zurich. In preparation for takeoff, please stow your carry-on bags in the overhead bins, fasten your seatbelts securely, and switch all personal electronic devices to airplane mode.',
+  'Thank you for visiting the Maritime History Museum. Our guided audio tour is available in six languages at the main reception desk. Please remember that flash photography is not permitted inside the navigation instruments gallery.',
+  'Attention campus library patrons. The quiet study wing on the third floor will close early tonight at 8:00 P.M. for lighting maintenance. Group study rooms on the ground floor will remain open until midnight as usual.',
+  'Good afternoon, everyone, and welcome to the Annual Supply Chain Forum. Before our keynote panel begins, please silence your mobile phones, pick up a printed program at the entrance, and enjoy the refreshments in the foyer.',
+];
+
+const READ_ALOUD_Q2 = [
+  '', // Test 1 uses SEED_SPEAKING_TASKS[1]
+  'Welcome to the Politecnico Energy Innovation Center. Before starting the laboratory tour, visitors must deposit backpacks in the lockers, wear protective safety glasses, and follow the designated guide path at all times.',
+  'If you are looking for reliable cloud backup for your engineering team, try Helvetia Vault. Our automated system encrypts project files every hour, protects against accidental deletion, and restores large CAD archives in minutes.',
+  'To assemble your new ergonomic desk chair, first attach the five caster wheels to the aluminum base. Next, insert the gas lift cylinder, secure the seat plate with four bolts, and adjust the lumbar support to your preferred height.',
+  'Our quarterly sustainability report highlights three major achievements this year: a twenty-five percent drop in warehouse electricity use, full transition to recyclable shipping crates, and zero workplace safety incidents.',
+  'Good evening, guests. Tonight’s special tasting menu features handmade chestnut pasta, roasted Mediterranean sea bass with fennel, and a warm dark-chocolate tart served with locally roasted espresso.',
+  'Before submitting your expense claim in the Finance Portal, please attach clear photos of all itemized receipts, select the correct project cost center, and obtain digital approval from your team supervisor.',
+  'Thank you for attending our webinar on predictive maintenance. A recording of today’s slides, along with sample Python scripts and sensor datasets, will be emailed to all registered participants within twenty-four hours.',
+  'Drivers entering the Bovisa campus parking garage must scan their university badge at the barrier, observe the fifteen-kilometer speed limit, and park only in spaces marked for visitors or staff.',
+  'Congratulations on completing the first phase of the Software Quality Bootcamp. Over the next two weeks, you will pair-program automated API tests, review pull requests, and deploy a live microservice.',
+];
+
+const INTERVIEW_QUESTIONS: Array<{
+  context: string;
+  q5: string;
+  q6: string;
+  q7: string;
+}> = [
+  { context: '', q5: '', q6: '', q7: '' }, // Test 1 uses SEED_SPEAKING_TASKS
+  {
+    context: 'Imagine that an international marketing research firm is interviewing you about daily commuting and workspace preferences.',
+    q5: 'How do you usually commute to your university or workplace, and how long does it take?',
+    q6: 'When you need to concentrate on difficult reading or technical problem solving, what kind of environment do you prefer?',
+    q7: 'What factors are most important to you when deciding whether to apply for a new job or internship? Give specific reasons.',
+  },
+  {
+    context: 'Imagine that a technology magazine is interviewing you about how you learn new software tools and digital skills.',
+    q5: 'What software application or digital tool do you use most often in your daily studies or work?',
+    q6: 'Do you prefer learning a new technical skill from video tutorials or from written documentation? Why?',
+    q7: 'Describe a recent technical or academic challenge you solved and explain what helped you overcome it.',
+  },
+  {
+    context: 'Imagine that a travel and hospitality survey is asking you about your habits when planning trips.',
+    q5: 'How far in advance do you usually book tickets and accommodation when planning a trip?',
+    q6: 'When visiting a new city, do you prefer using public transportation or walking? Why?',
+    q7: 'What qualities make a hotel or short-term rental comfortable for a business or study trip? Give specific details.',
+  },
+  {
+    context: 'Imagine that a campus career center is interviewing you about teamwork and project management.',
+    q5: 'How often do you work in a team rather than individually on your projects?',
+    q6: 'What role do you usually take when collaborating in a group project, such as organizer, researcher, or presenter?',
+    q7: 'What do you think is the biggest challenge of working in an international or remote team, and how can teams solve it?',
+  },
+  {
+    context: 'Imagine that a consumer research agency is asking you about your shopping and product research habits.',
+    q5: 'Where do you usually look for product reviews before buying new electronics?',
+    q6: 'When choosing between two similar products, do you care more about price or warranty support? Why?',
+    q7: 'Do you prefer shopping for technical equipment online or in a physical store? Explain your reasons.',
+  },
+  {
+    context: 'Imagine that a university newspaper is interviewing you about time management and study breaks.',
+    q5: 'What time of day do you feel most productive for studying or completing complex tasks?',
+    q6: 'What do you usually do during short breaks to recharge between long study or work sessions?',
+    q7: 'How do you prioritize your tasks when you have several important deadlines in the same week?',
+  },
+  {
+    context: 'Imagine that a city urban-planning team is surveying residents about public spaces and green mobility.',
+    q5: 'What public park, library, or community space in your city do you visit most often?',
+    q6: 'Do you think cities should invest more in bike lanes or in late-night public transit? Why?',
+    q7: 'What single improvement would make daily life more convenient for students and commuters in your neighborhood?',
+  },
+  {
+    context: 'Imagine that an international conference organizer is asking you about attending professional events.',
+    q5: 'Have you ever attended a workshop, seminar, or exhibition related to your field of study?',
+    q6: 'Do you prefer attending live lectures in person or watching recorded sessions online? Why?',
+    q7: 'What makes a conference or technical workshop genuinely valuable for participants? Give specific examples.',
+  },
+  {
+    context: 'Imagine that a workplace wellness group is interviewing you about balancing work, meals, and exercise.',
+    q5: 'What kind of physical activity or sport do you enjoy doing in your free time?',
+    q6: 'Do you usually bring lunch from home or buy meals near your campus or office? Why?',
+    q7: 'How can companies and universities help employees and students maintain a healthy work-life balance?',
+  },
+];
+
 export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
   const t = Math.max(1, Math.min(10, testNum));
   const packId = `speaking-pack-${t}`;
 
   // If Test 1, return curated base tasks with updated packId
   if (t === 1) {
-    return SEED_SPEAKING_TASKS.map((task) => ({ ...task, packId }));
+    return SEED_SPEAKING_TASKS.map((task) => ({
+      ...task,
+      packId,
+      referenceAnswer: SPEAKING_REFERENCE_ANSWERS[task.id],
+    }));
   }
 
   const agenda = AGENDAS[t - 1];
   const opinion = OPINIONS[t - 1];
+  const interview = INTERVIEW_QUESTIONS[t - 1];
+  const q3Scene = ALL_SVG_SCENES[(t + 1) % ALL_SVG_SCENES.length];
+  const q4Scene = ALL_SVG_SCENES[(t + 4) % ALL_SVG_SCENES.length];
+
+  // Dynamically extract tailored Q8/Q9/Q10 details from this test's specific agenda
+  const keynoteRow = agenda.rows[1];
+  const morningWorkshopRow = agenda.rows[2];
+  const afternoonWorkshopRow = agenda.rows[5];
+
+  const q8Caller = `Hi, I am planning to arrive around ${keynoteRow[0].split('–')[0].trim()}. What is the opening keynote lecture, and who is delivering it?`;
+  const q8Ref = `The opening keynote is "${keynoteRow[1].replace(/^Keynote:\s*/i, '')}" delivered by ${keynoteRow[2]} from ${keynoteRow[0]} in ${keynoteRow[3]}.`;
+
+  const q9Caller = `I heard that "${morningWorkshopRow[1]}" scheduled for ${morningWorkshopRow[0]} was cancelled. Could you confirm if that is still taking place?`;
+  const q9Ref = `No, it has not been cancelled—"${morningWorkshopRow[1]}" with ${morningWorkshopRow[2]} is still scheduled from ${morningWorkshopRow[0]} in ${morningWorkshopRow[3]}. ${agenda.footerNote}`;
+
+  const q10Caller = `I am calling about the ${agenda.title.split('—')[0].trim()}. Could you give me all the details about the specialized workshops or technical sessions on the schedule?`;
+  const q10Ref = `There are two specialized sessions: (1) ${morningWorkshopRow[0]}, "${morningWorkshopRow[1]}" led by ${morningWorkshopRow[2]} in ${morningWorkshopRow[3]}; and (2) ${afternoonWorkshopRow[0]}, "${afternoonWorkshopRow[1]}" led by ${afternoonWorkshopRow[2]} in ${afternoonWorkshopRow[3]}.`;
 
   return [
     {
@@ -179,14 +290,13 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       packId,
       questionNumber: 1,
       category: 'read_aloud',
-      title: `Q1 • Read a Text Aloud (Announcement — Test ${t})`,
+      title: `Q1 • Read a Text Aloud (Test ${t})`,
       prepSeconds: 45,
       speakSeconds: 45,
       maxRubricScore: 3,
       promptText:
         'In this part of the test, you will read aloud the text on the screen. You will have 45 seconds to prepare. Then you will have 45 seconds to read the text aloud.',
-      readAloudText:
-        `Attention passengers on Platform 3. The delayed 10:15 InterCity express train to Bologna and Florence will arrive in approximately ten minutes. Please stand behind the yellow safety line and ensure you have your validated digital tickets ready for ticket inspection upon boarding.`,
+      readAloudText: READ_ALOUD_Q1[t - 1],
       accent: t % 2 === 0 ? 'UK' : 'US',
     },
     {
@@ -194,14 +304,13 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       packId,
       questionNumber: 2,
       category: 'read_aloud',
-      title: `Q2 • Read a Text Aloud (Facility Briefing — Test ${t})`,
+      title: `Q2 • Read a Text Aloud (Test ${t})`,
       prepSeconds: 45,
       speakSeconds: 45,
       maxRubricScore: 3,
       promptText:
         'Read aloud the text on the screen clearly and naturally, paying close attention to stress on lists, pauses at commas, and final intonation.',
-      readAloudText:
-        `Welcome to the Politecnico Energy Innovation Center. Before starting the laboratory tour, visitors must deposit backpacks in the lockers, wear protective safety glasses, and follow the designated guide path at all times. Photography is strictly prohibited inside the cleanroom facility.`,
+      readAloudText: READ_ALOUD_Q2[t - 1],
       accent: t % 3 === 0 ? 'AU' : 'CA',
     },
     {
@@ -209,26 +318,26 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       packId,
       questionNumber: 3,
       category: 'describe_picture',
-      title: `Q3 • Describe a Picture (Workplace Setting — Test ${t})`,
+      title: `Q3 • Describe a Picture (Scene A — Test ${t})`,
       prepSeconds: 45,
       speakSeconds: 30,
       maxRubricScore: 3,
       promptText:
         'Describe the picture on your screen in as much detail as you can. You will have 45 seconds to prepare your response and 30 seconds to speak.',
-      svgScene: SEED_SPEAKING_TASKS[2].svgScene,
+      svgScene: q3Scene,
     },
     {
       id: `spk-t${t}-q4`,
       packId,
       questionNumber: 4,
       category: 'describe_picture',
-      title: `Q4 • Describe a Picture (Transit / Transit Hub — Test ${t})`,
+      title: `Q4 • Describe a Picture (Scene B — Test ${t})`,
       prepSeconds: 45,
       speakSeconds: 30,
       maxRubricScore: 3,
       promptText:
         'Describe the picture on your screen in as much detail as you can. Mention the setting, the main people or objects, and background details.',
-      svgScene: SEED_SPEAKING_TASKS[3].svgScene,
+      svgScene: q4Scene,
     },
     {
       id: `spk-t${t}-q5`,
@@ -239,10 +348,8 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       prepSeconds: 3,
       speakSeconds: 15,
       maxRubricScore: 3,
-      promptText:
-        `Imagine that an international marketing research firm is interviewing you about daily commuting and workspace preferences. Question 5: How do you usually commute to your university or workplace, and how long does it take?`,
-      audioPromptScript:
-        'How do you usually commute to your university or workplace, and how long does it take?',
+      promptText: `${interview.context} Question 5: ${interview.q5}`,
+      audioPromptScript: interview.q5,
       accent: 'US',
     },
     {
@@ -254,11 +361,9 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       prepSeconds: 3,
       speakSeconds: 15,
       maxRubricScore: 3,
-      promptText:
-        `Question 6: When you need to concentrate on difficult reading or technical problem solving, what kind of environment do you prefer?`,
-      audioPromptScript:
-        'When you need to concentrate on difficult reading or technical problem solving, what kind of environment do you prefer?',
-      accent: 'US',
+      promptText: `Question 6: ${interview.q6}`,
+      audioPromptScript: interview.q6,
+      accent: 'UK',
     },
     {
       id: `spk-t${t}-q7`,
@@ -269,11 +374,9 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       prepSeconds: 3,
       speakSeconds: 30,
       maxRubricScore: 3,
-      promptText:
-        `Question 7: What factors are most important to you when deciding whether to apply for a new job or internship? Give specific reasons.`,
-      audioPromptScript:
-        'What factors are most important to you when deciding whether to apply for a new job or internship? Give specific reasons.',
-      accent: 'US',
+      promptText: `Question 7: ${interview.q7}`,
+      audioPromptScript: interview.q7,
+      accent: 'AU',
     },
     {
       id: `spk-t${t}-q8`,
@@ -286,10 +389,9 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       speakSeconds: 15,
       maxRubricScore: 3,
       scheduleTable: agenda,
-      promptText:
-        `You are assisting an attendee over the phone using the schedule below. Caller: "Hi, I am planning to arrive around 9:30 A.M. What is the opening keynote lecture, and who is delivering it?"`,
-      audioPromptScript:
-        'Hi, I am planning to arrive around nine thirty A.M. What is the opening keynote lecture, and who is delivering it?',
+      referenceAnswer: q8Ref,
+      promptText: `You are assisting an attendee over the phone using the schedule below. Caller: "${q8Caller}"`,
+      audioPromptScript: q8Caller,
       accent: 'CA',
     },
     {
@@ -302,10 +404,9 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       speakSeconds: 15,
       maxRubricScore: 3,
       scheduleTable: agenda,
-      promptText:
-        `Caller Question 9: "I heard that the specialized technical clinic before lunch was cancelled. Could you confirm if that is correct?"`,
-      audioPromptScript:
-        'I heard that the specialized technical clinic before lunch was cancelled. Could you confirm if that is correct?',
+      referenceAnswer: q9Ref,
+      promptText: `Caller Question 9: "${q9Caller}"`,
+      audioPromptScript: q9Caller,
       accent: 'CA',
     },
     {
@@ -319,10 +420,9 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       playPromptTwice: true,
       maxRubricScore: 3,
       scheduleTable: agenda,
-      promptText:
-        `Caller Question 10 (Played Twice): "I am especially interested in the specialized breakout workshops or laboratory sessions. Could you tell me all the details about those sessions throughout the day?"`,
-      audioPromptScript:
-        'I am especially interested in the specialized breakout workshops or laboratory sessions. Could you tell me all the details about those sessions throughout the day?',
+      referenceAnswer: q10Ref,
+      promptText: `Caller Question 10 (Played Twice): "${q10Caller}"`,
+      audioPromptScript: q10Caller,
       accent: 'CA',
     },
     {
@@ -336,6 +436,180 @@ export function getSpeakingTasksForTest(testNum: number): SpeakingTaskSpec[] {
       maxRubricScore: 5,
       promptText: opinion,
       audioPromptScript: opinion,
+      accent: 'UK',
+    },
+  ];
+}
+
+// Dedicated Practice Studio tasks (100% distinct from Speaking Tests 1-10!)
+export function getSpeakingPracticeTasks(): SpeakingTaskSpec[] {
+  const packId = 'speaking-practice-studio';
+  const practiceAgenda = {
+    title: 'Polimi Career & Research Expo — Wednesday, July 8 (Leonardo Campus)',
+    headers: ['Time', 'Session', 'Host', 'Location'],
+    rows: [
+      ['09:00 – 09:45', 'CV Check & Portfolio Desk', 'Career Service', 'Main Cloister'],
+      ['10:00 – 11:15', 'Keynote: Careers in European Space Tech', 'Dr. Luca Ferretti', 'Aula Magna'],
+      ['11:30 – 12:30', 'Workshop: Technical Interview Prep', 'HR Consortium', 'Room L-14'],
+      ['12:30 – 14:00', 'Networking Sandwich Lunch', 'All Visitors', 'Garden Lawn'],
+      ['14:15 – 15:30', 'Company Pitch: Clean Hydrogen Startups', 'Industry Partners', 'Aula Magna'],
+      ['15:45 – 16:45', 'Workshop: Negotiating Engineering Offers', 'Alumni Network', 'Room L-14'],
+    ],
+    footerNote: '*Bring two printed copies of your English CV for the morning desk.',
+  };
+
+  return [
+    {
+      id: 'spk-prac-q1',
+      packId,
+      questionNumber: 1,
+      category: 'read_aloud',
+      title: 'Q1 • Practice Read Aloud (Campus Tour)',
+      prepSeconds: 45,
+      speakSeconds: 45,
+      maxRubricScore: 3,
+      promptText: 'Read aloud the text clearly and naturally, pausing briefly at commas.',
+      readAloudText:
+        'Welcome to the Leonardo Campus Architecture Tour. Over the next forty minutes, we will visit the historic main courtyard, the modern solar-roofed engineering wing, and the underground wind-tunnel testing gallery.',
+      accent: 'US',
+    },
+    {
+      id: 'spk-prac-q2',
+      packId,
+      questionNumber: 2,
+      category: 'read_aloud',
+      title: 'Q2 • Practice Read Aloud (Tech Announcement)',
+      prepSeconds: 45,
+      speakSeconds: 45,
+      maxRubricScore: 3,
+      promptText: 'Read aloud the announcement with clear intonation and natural pacing.',
+      readAloudText:
+        'Starting next Monday, all campus bike-sharing stations will integrate directly with your student ID card. Simply tap your badge on the handlebar reader, wait for the green light, and enjoy thirty minutes of free riding.',
+      accent: 'UK',
+    },
+    {
+      id: 'spk-prac-q3',
+      packId,
+      questionNumber: 3,
+      category: 'describe_picture',
+      title: 'Q3 • Practice Describe a Picture (Research Lab)',
+      prepSeconds: 45,
+      speakSeconds: 30,
+      maxRubricScore: 3,
+      promptText: 'Describe the picture on your screen in as much detail as you can.',
+      svgScene: ALL_SVG_SCENES[4],
+    },
+    {
+      id: 'spk-prac-q4',
+      packId,
+      questionNumber: 4,
+      category: 'describe_picture',
+      title: 'Q4 • Practice Describe a Picture (University Library)',
+      prepSeconds: 45,
+      speakSeconds: 30,
+      maxRubricScore: 3,
+      promptText: 'Describe the setting, people, and objects visible in the scene.',
+      svgScene: ALL_SVG_SCENES[6],
+    },
+    {
+      id: 'spk-prac-q5',
+      packId,
+      questionNumber: 5,
+      category: 'respond_questions',
+      title: 'Q5 • Practice Respond (15s)',
+      prepSeconds: 3,
+      speakSeconds: 15,
+      maxRubricScore: 3,
+      promptText: 'Question 5: What kind of music or ambient sound helps you focus while studying?',
+      audioPromptScript: 'What kind of music or ambient sound helps you focus while studying?',
+      accent: 'US',
+    },
+    {
+      id: 'spk-prac-q6',
+      packId,
+      questionNumber: 6,
+      category: 'respond_questions',
+      title: 'Q6 • Practice Respond (15s)',
+      prepSeconds: 3,
+      speakSeconds: 15,
+      maxRubricScore: 3,
+      promptText: 'Question 6: Do you prefer taking handwritten notes or typing notes on a laptop? Why?',
+      audioPromptScript: 'Do you prefer taking handwritten notes or typing notes on a laptop? Why?',
+      accent: 'CA',
+    },
+    {
+      id: 'spk-prac-q7',
+      packId,
+      questionNumber: 7,
+      category: 'respond_questions',
+      title: 'Q7 • Practice Respond (30s)',
+      prepSeconds: 3,
+      speakSeconds: 30,
+      maxRubricScore: 3,
+      promptText: 'Question 7: Tell me about a skill you would like to learn this year and why it interests you.',
+      audioPromptScript: 'Tell me about a skill you would like to learn this year and why it interests you.',
+      accent: 'AU',
+    },
+    {
+      id: 'spk-prac-q8',
+      packId,
+      questionNumber: 8,
+      category: 'respond_using_info',
+      title: 'Q8 • Practice Schedule Info (15s)',
+      infoReadSeconds: 45,
+      prepSeconds: 3,
+      speakSeconds: 15,
+      maxRubricScore: 3,
+      scheduleTable: practiceAgenda,
+      referenceAnswer: 'The keynote "Careers in European Space Tech" is delivered by Dr. Luca Ferretti from 10:00 to 11:15 in Aula Magna.',
+      promptText: 'Caller: "Hi! Who is giving the 10:00 A.M. keynote at the Career Expo, and which room is it in?"',
+      audioPromptScript: 'Hi! Who is giving the 10:00 A.M. keynote at the Career Expo, and which room is it in?',
+      accent: 'US',
+    },
+    {
+      id: 'spk-prac-q9',
+      packId,
+      questionNumber: 9,
+      category: 'respond_using_info',
+      title: 'Q9 • Practice Schedule Verification (15s)',
+      prepSeconds: 3,
+      speakSeconds: 15,
+      maxRubricScore: 3,
+      scheduleTable: practiceAgenda,
+      referenceAnswer: 'No, you should bring two printed copies of your English CV for the morning CV Check & Portfolio Desk.',
+      promptText: 'Caller: "Do I need to bring printed copies of my CV, or is a PDF enough?"',
+      audioPromptScript: 'Do I need to bring printed copies of my CV, or is a PDF enough?',
+      accent: 'US',
+    },
+    {
+      id: 'spk-prac-q10',
+      packId,
+      questionNumber: 10,
+      category: 'respond_using_info',
+      title: 'Q10 • Practice Schedule Summary (30s, 2x Playback)',
+      prepSeconds: 3,
+      speakSeconds: 30,
+      playPromptTwice: true,
+      maxRubricScore: 3,
+      scheduleTable: practiceAgenda,
+      referenceAnswer: 'There are two workshops in Room L-14: "Technical Interview Prep" (11:30–12:30) with HR Consortium, and "Negotiating Engineering Offers" (15:45–16:45) with the Alumni Network.',
+      promptText: 'Caller (Played Twice): "Could you tell me about all the workshops taking place during the Expo?"',
+      audioPromptScript: 'Could you tell me about all the workshops taking place during the Expo?',
+      accent: 'US',
+    },
+    {
+      id: 'spk-prac-q11',
+      packId,
+      questionNumber: 11,
+      category: 'express_opinion',
+      title: 'Q11 • Practice Express an Opinion (60s)',
+      prepSeconds: 45,
+      speakSeconds: 60,
+      maxRubricScore: 5,
+      promptText:
+        'Some universities grade students primarily through final exams, while others emphasize continuous lab projects throughout the semester. Which evaluation method do you think is fairer and more effective? Explain your view.',
+      audioPromptScript:
+        'Some universities grade students primarily through final exams, while others emphasize continuous lab projects throughout the semester. Which evaluation method do you think is fairer and more effective? Explain your view.',
       accent: 'UK',
     },
   ];

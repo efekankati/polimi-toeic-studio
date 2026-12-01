@@ -17,7 +17,7 @@ import {
   SEED_WRITING_TASKS,
   SEED_TENG_QUESTIONS,
 } from './seedBank';
-import { getSpeakingTasksForTest } from './banks/speakingPacks';
+import { getSpeakingTasksForTest, getSpeakingPracticeTasks } from './banks/speakingPacks';
 import { getWritingTasksForTest, getWritingPracticeTasks } from './banks/writingPacks';
 import { getTengQuestionsForTest } from './banks/tengPacks';
 
@@ -308,7 +308,8 @@ export function saveGeneratedLrGroup(group: LRStimulusGroup): void {
   ).run(group.id, group.part, group.section, group.packId, JSON.stringify(group));
 }
 
-export function listSpeakingTasks(testNumber?: number): SpeakingTaskSpec[] {
+export function listSpeakingTasks(testNumber?: number, mode?: string): SpeakingTaskSpec[] {
+  if (mode === 'practice') return getSpeakingPracticeTasks();
   if (testNumber && testNumber > 1) {
     return getSpeakingTasksForTest(testNumber);
   }
