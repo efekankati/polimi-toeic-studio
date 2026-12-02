@@ -48,8 +48,14 @@ import type { LRPart, ToeicAccent } from '../shared/types';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
+const cliPort = process.env.PORT;
+const cliClientPort = process.env.CLIENT_PORT;
+const cliHttpsPort = process.env.HTTPS_PORT;
 dotenv.config({ path: path.join(ROOT_DIR, '.env') });
 dotenv.config({ path: path.join(ROOT_DIR, '.env.local'), override: true });
+if (cliPort) process.env.PORT = cliPort;
+if (cliClientPort) process.env.CLIENT_PORT = cliClientPort;
+if (cliHttpsPort) process.env.HTTPS_PORT = cliHttpsPort;
 
 initDatabase();
 
@@ -237,6 +243,10 @@ app.post('/api/lr/submit', (req, res) => {
       }>;
     };
 
+    if (!Array.isArray(questions) || questions.length === 0) {
+      return res.status(400).json({ error: 'At least one question is required to submit an L&R attempt.' });
+    }
+
     let lCorrect = 0;
     let lTotal = 0;
     let rCorrect = 0;
@@ -327,19 +337,21 @@ app.post('/api/lr/submit', (req, res) => {
 // Submit Polimi TENG Sprint (30 Q / 15 min, Pass >= 24/30)
 app.post('/api/teng/submit', (req, res) => {
   const { rawCorrect = 0, total = 30, testNumber = 1 } = req.body || {};
+  const safeTotal = Math.max(1, Math.min(100, Number(total) || 30));
+  const safeCorrect = Math.max(0, Math.min(safeTotal, Number(rawCorrect) || 0));
   const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
   const partKey = `TENG_TEST_${tNum}`;
-  recordPartAccuracy('TENG', Number(rawCorrect), Number(total));
+  recordPartAccuracy('TENG', safeCorrect, safeTotal);
   recordExamAttempt({
     id: crypto.randomUUID(),
     examType: 'teng',
     partKey,
-    rawScore: Number(rawCorrect),
-    maxRawScore: Number(total),
-    scaledScore: Number(rawCorrect),
-    maxScaledScore: Number(total),
+    rawScore: safeCorrect,
+    maxRawScore: safeTotal,
+    scaledScore: safeCorrect,
+    maxScaledScore: safeTotal,
   });
-  res.json({ ok: true, partKey, passedOfa: Number(rawCorrect) >= 24 });
+  res.json({ ok: true, partKey, passedOfa: safeCorrect >= 24 });
 });
 
 // Submit Speaking Exam Mock or Mini (Composite 0-200 Scaled)
@@ -528,8 +540,16 @@ app.get('/api/srs', (_req, res) => {
 });
 
 app.post('/api/srs/:id/review', (req, res) => {
+  const id = Number(req.params.id);
   const rating = req.body?.rating || 'good';
-  reviewSrsMistake(Number(req.params.id), rating);
+  const validRatings = new Set(['again', 'hard', 'good', 'easy']);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'Invalid SRS card ID.' });
+  }
+  if (!validRatings.has(rating)) {
+    return res.status(400).json({ error: 'Invalid SRS rating value.' });
+  }
+  reviewSrsMistake(id, rating);
   res.json({ ok: true, cards: listSrsMistakes() });
 });
 
@@ -557,6 +577,14 @@ app.put('/api/checkpoints/:key', (req, res) => {
 app.delete('/api/checkpoints/:key', (req, res) => {
   deleteSessionCheckpoint(req.params.key);
   res.json({ ok: true, activeCheckpoints: listActiveCheckpoints() });
+});
+
+// Clean JSON error handler for malformed request bodies
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err && typeof err === 'object' && 'status' in err && (err as { status?: number }).status === 400) {
+    return res.status(400).json({ error: 'Invalid JSON request payload.' });
+  }
+  next(err);
 });
 
 // Serve built PWA static bundle in production mode
