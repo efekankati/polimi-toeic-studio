@@ -19,21 +19,28 @@ export default function ReviewNotebook({ radar, onReviewed }: Props) {
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [filterDue, setFilterDue] = useState(true);
+  const [ratingInFlight, setRatingInFlight] = useState(false);
 
   useEffect(() => {
     clientApi.getSrsCards().then((res) => setCards(res.cards || []));
   }, []);
 
   const deck = filterDue ? cards.filter((c) => c.isDue) : cards;
-  const activeCard = deck[idx];
+  const safeIdx = deck.length > 0 ? Math.min(idx, deck.length - 1) : 0;
+  const activeCard = deck[safeIdx];
 
   async function handleRate(rating: 'again' | 'hard' | 'good' | 'easy') {
-    if (!activeCard) return;
-    const res = await clientApi.reviewSrsCard(activeCard.id, rating);
-    setCards(res.cards || []);
-    setFlipped(false);
-    setIdx(0);
-    onReviewed();
+    if (!activeCard || ratingInFlight) return;
+    setRatingInFlight(true);
+    try {
+      const res = await clientApi.reviewSrsCard(activeCard.id, rating);
+      setCards(res.cards || []);
+      setFlipped(false);
+      setIdx(0);
+      onReviewed();
+    } finally {
+      setRatingInFlight(false);
+    }
   }
 
   const radarMap = new Map(radar.map((r) => [r.bucketKey, r]));
@@ -144,8 +151,9 @@ export default function ReviewNotebook({ radar, onReviewed }: Props) {
                   <button
                     key={btn.id}
                     type="button"
+                    disabled={ratingInFlight}
                     onClick={() => handleRate(btn.id)}
-                    className={`min-h-[44px] py-2 rounded-xl text-white font-semibold text-xs flex flex-col items-center justify-center ${btn.color}`}
+                    className={`min-h-[44px] py-2 rounded-xl text-white font-semibold text-xs flex flex-col items-center justify-center disabled:opacity-50 ${btn.color}`}
                   >
                     <span>{btn.label}</span>
                     <span className="text-[10px] opacity-80">{btn.sub}</span>

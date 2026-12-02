@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Clock, CheckCircle2, XCircle, ArrowLeft, Award, Eye } from 'lucide-react';
 import type { TengQuestion } from '../../../shared/types';
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
@@ -24,6 +24,8 @@ export default function TengSprintSimulator({
   const [studyMode, setStudyMode] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'wrong'>('all');
   const [secondsLeft, setSecondsLeft] = useState(15 * 60); // 15 minutes
+  const secondsLeftRef = useRef(secondsLeft);
+  secondsLeftRef.current = secondsLeft;
   const [submitted, setSubmitted] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
@@ -66,12 +68,12 @@ export default function TengSprintSimulator({
         .saveCheckpoint(sessionKey, {
           moduleKind: 'teng',
           label: `Polimi TENG Sprint Test ${testNumber} (${Object.keys(answers).length}/${questions.length || 30} answered)`,
-          state: { routeMeta: { testNumber }, answers, secondsLeft },
+          state: { routeMeta: { testNumber }, answers, secondsLeft: secondsLeftRef.current },
         })
         .catch(() => {});
     }, 800);
     return () => clearTimeout(t);
-  }, [hydrated, submitted, answers, secondsLeft, questions.length, sessionKey, testNumber]);
+  }, [hydrated, submitted, answers, questions.length, sessionKey, testNumber]);
 
   useEffect(() => {
     if (inBriefing || submitted || !questions.length) return;
@@ -85,6 +87,24 @@ export default function TengSprintSimulator({
     (acc, q) => acc + (answers[q.id] === q.correctIndex ? 1 : 0),
     0
   );
+
+  async function handleExitWithSave() {
+    if (hydrated && !submitted && Object.keys(answers).length > 0) {
+      await clientApi
+        .saveCheckpoint(
+          sessionKey,
+          {
+            moduleKind: 'teng',
+            label: `Polimi TENG Sprint Test ${testNumber} (${Object.keys(answers).length}/${questions.length || 30} answered)`,
+            state: { routeMeta: { testNumber }, answers, secondsLeft: secondsLeftRef.current },
+          },
+          true
+        )
+        .catch(() => {});
+      onAttemptSaved();
+    }
+    onBack();
+  }
 
   async function handleSubmit() {
     setSubmitted(true);
@@ -149,7 +169,7 @@ export default function TengSprintSimulator({
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={onBack}
+            onClick={handleExitWithSave}
             className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
           >
             <ArrowLeft className="w-4 h-4" /> Save &amp; Exit

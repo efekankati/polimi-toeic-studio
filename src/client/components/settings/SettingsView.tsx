@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   KeyRound,
   Cpu,
@@ -39,6 +39,10 @@ export default function SettingsView({
   const [form, setForm] = useState(settings);
   const [resetting, setResetting] = useState(false);
   const [resetMsg, setResetMsg] = useState('');
+
+  useEffect(() => {
+    setForm(settings);
+  }, [settings]);
 
   async function handleResetProgress() {
     if (!window.confirm('Reset all progress to Level 0? This will wipe all test attempts, saved checkpoints, and SRS cards, starting you with a completely fresh slate.')) {
