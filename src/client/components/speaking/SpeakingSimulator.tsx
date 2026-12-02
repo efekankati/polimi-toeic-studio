@@ -79,9 +79,11 @@ export default function SpeakingSimulator({
   } | null>(null);
 
   const recorderRef = useRef<SafariAudioRecorder | null>(null);
+  const playbackAudioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sequenceGenRef = useRef(0);
   const resultRef = useRef<HTMLDivElement | null>(null);
+  const activeUrlsRef = useRef<Set<string>>(new Set());
   const sessionKey =
     mode === 'mock'
       ? `speaking_mock_t${testNumber}`
@@ -119,13 +121,52 @@ export default function SpeakingSimulator({
       if (foundIdx >= 0) setTaskIdx(foundIdx);
     });
     return () => {
+      sequenceGenRef.current++;
       stopAllTimers();
       stopAllSpeech();
+      stopTakePlayback();
       recorderRef.current?.cancel();
+      for (const u of activeUrlsRef.current) {
+        URL.revokeObjectURL(u);
+      }
+      activeUrlsRef.current.clear();
     };
   }, [initialQuestionNumber, sessionKey, mode, testNumber, partKey]);
 
   const activeTask = tasks[taskIdx];
+
+  function stopTakePlayback() {
+    if (playbackAudioRef.current) {
+      playbackAudioRef.current.pause();
+      playbackAudioRef.current.src = '';
+      playbackAudioRef.current = null;
+    }
+  }
+
+  function playTakeUrl(url: string) {
+    stopAllSpeech();
+    stopTakePlayback();
+    const audio = new Audio(url);
+    playbackAudioRef.current = audio;
+    audio.play().catch((err: unknown) => {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to play recorded take.');
+    });
+  }
+
+  function navigateToTask(nextIdx: number) {
+    sequenceGenRef.current++;
+    stopAllTimers();
+    stopAllSpeech();
+    stopTakePlayback();
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setTaskIdx(Math.max(0, Math.min(tasks.length - 1, nextIdx)));
+    setPhase('idle');
+    setRecording(null);
+    setEvaluation(null);
+    setShowRefAnswer(false);
+    setErrorMsg('');
+  }
 
   function stopAllTimers() {
     if (timerRef.current) {
@@ -166,6 +207,10 @@ export default function SpeakingSimulator({
     setErrorMsg('');
     setEvaluation(null);
     if (recording?.objectUrl) {
+      if (previousRecordingUrl && previousRecordingUrl !== recording.objectUrl) {
+        URL.revokeObjectURL(previousRecordingUrl);
+        activeUrlsRef.current.delete(previousRecordingUrl);
+      }
       setPreviousRecordingUrl(recording.objectUrl);
     }
     setRecording(null);
@@ -232,6 +277,7 @@ export default function SpeakingSimulator({
     if (!recorderRef.current) return;
     try {
       const result = await recorderRef.current.stop();
+      if (result.objectUrl) activeUrlsRef.current.add(result.objectUrl);
       playExamBeep(660, 0.16);
       setRecording(result);
       setPhase('recorded');
@@ -364,13 +410,7 @@ export default function SpeakingSimulator({
           {taskIdx + 1 < tasks.length && (
             <button
               type="button"
-              onClick={() => {
-                setTaskIdx((i) => i + 1);
-                setPhase('idle');
-                setRecording(null);
-                setEvaluation(null);
-                setShowRefAnswer(false);
-              }}
+              onClick={() => navigateToTask(taskIdx + 1)}
               className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
             >
               Next Task →
@@ -384,8 +424,10 @@ export default function SpeakingSimulator({
           <button
             type="button"
             onClick={() => {
+              sequenceGenRef.current++;
               stopAllTimers();
               stopAllSpeech();
+              stopTakePlayback();
               recorderRef.current?.cancel();
               onBack();
             }}
@@ -410,14 +452,7 @@ export default function SpeakingSimulator({
               key={t.id}
               type="button"
               onClick={() => {
-                stopAllTimers();
-                stopAllSpeech();
-                recorderRef.current?.cancel();
-                setTaskIdx(idx);
-                setPhase('idle');
-                setRecording(null);
-                setEvaluation(null);
-                setErrorMsg('');
+                navigateToTask(idx);
                 clientApi
                   .saveCheckpoint(sessionKey, {
                     moduleKind: 'speaking',
@@ -637,7 +672,7 @@ export default function SpeakingSimulator({
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => new Audio(recording.objectUrl).play()}
+                onClick={() => playTakeUrl(recording.objectUrl)}
                 className="ios-btn-secondary text-sm"
               >
                 <Play className="w-4 h-4" />
@@ -647,7 +682,7 @@ export default function SpeakingSimulator({
               {previousRecordingUrl && (
                 <button
                   type="button"
-                  onClick={() => new Audio(previousRecordingUrl).play()}
+                  onClick={() => playTakeUrl(previousRecordingUrl)}
                   className="ios-btn-secondary text-xs"
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -698,17 +733,7 @@ export default function SpeakingSimulator({
         <button
           type="button"
           disabled={taskIdx === 0}
-          onClick={() => {
-            stopAllTimers();
-            stopAllSpeech();
-            recorderRef.current?.cancel();
-            setTaskIdx((i) => Math.max(0, i - 1));
-            setPhase('idle');
-            setRecording(null);
-            setEvaluation(null);
-            setShowRefAnswer(false);
-            setErrorMsg('');
-          }}
+          onClick={() => navigateToTask(taskIdx - 1)}
           className="ios-btn-secondary text-xs disabled:opacity-40"
         >
           ← Previous Task
@@ -719,17 +744,7 @@ export default function SpeakingSimulator({
         <button
           type="button"
           disabled={taskIdx + 1 >= tasks.length}
-          onClick={() => {
-            stopAllTimers();
-            stopAllSpeech();
-            recorderRef.current?.cancel();
-            setTaskIdx((i) => Math.min(tasks.length - 1, i + 1));
-            setPhase('idle');
-            setRecording(null);
-            setEvaluation(null);
-            setShowRefAnswer(false);
-            setErrorMsg('');
-          }}
+          onClick={() => navigateToTask(taskIdx + 1)}
           className="ios-btn-secondary text-xs disabled:opacity-40"
         >
           Next Task →
