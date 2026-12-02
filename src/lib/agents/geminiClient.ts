@@ -90,8 +90,11 @@ export async function runStructuredAgentCall<T>(params: {
   contents: Part[] | string;
   responseSchema: Schema;
   temperature?: number;
+  timeoutMs?: number;
+  fallbackModel?: string;
 }): Promise<{
   data: T;
+  modelUsed: string;
   inputTokens: number;
   cachedInputTokens: number;
   thinkingTokens: number;
@@ -101,39 +104,65 @@ export async function runStructuredAgentCall<T>(params: {
 }> {
   const ai = getGenAiClient();
   const t0 = Date.now();
+  const timeoutMs = params.timeoutMs ?? 20_000;
+  let activeModel = params.model;
+  let activeThinking = params.thinkingLevel;
 
-  let response;
-  try {
-    response = await ai.models.generateContent({
-      model: params.model,
-      contents: params.contents,
-      config: {
-        systemInstruction: params.systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: params.responseSchema,
-        temperature: params.temperature ?? 0.2,
-        thinkingConfig: {
-          thinkingLevel: mapThinkingLevel(params.thinkingLevel),
-        },
-      },
-    });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    // Graceful fallback if user customized Settings to an older Gemini 2.5 model using thinkingBudget
-    if (/thinkingLevel|thinking_level/i.test(msg)) {
-      response = await ai.models.generateContent({
-        model: params.model,
+  const invokeOnce = async (model: string, thinkingLevel: ThinkingLevelSetting, ms: number) => {
+    try {
+      return await ai.models.generateContent({
+        model,
         contents: params.contents,
         config: {
+          abortSignal: AbortSignal.timeout(ms),
           systemInstruction: params.systemInstruction,
           responseMimeType: 'application/json',
           responseSchema: params.responseSchema,
           temperature: params.temperature ?? 0.2,
           thinkingConfig: {
-            thinkingBudget: FALLBACK_THINKING_BUDGET[params.thinkingLevel],
+            thinkingLevel: mapThinkingLevel(thinkingLevel),
           },
         },
       });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Graceful fallback if user customized Settings to an older Gemini 2.5 model using thinkingBudget
+      if (/thinkingLevel|thinking_level/i.test(msg)) {
+        return await ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: {
+            abortSignal: AbortSignal.timeout(ms),
+            systemInstruction: params.systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: params.responseSchema,
+            temperature: params.temperature ?? 0.2,
+            thinkingConfig: {
+              thinkingBudget: FALLBACK_THINKING_BUDGET[thinkingLevel],
+            },
+          },
+        });
+      }
+      throw err;
+    }
+  };
+
+  let response;
+  try {
+    response = await invokeOnce(activeModel, activeThinking, timeoutMs);
+  } catch (err: unknown) {
+    const isTimeoutOrBusy =
+      err instanceof Error &&
+      (err.name === 'TimeoutError' ||
+        err.name === 'AbortError' ||
+        /timeout|aborted|503|429|overloaded|unavailable/i.test(err.message));
+    if (isTimeoutOrBusy && params.fallbackModel && params.fallbackModel !== activeModel) {
+      console.warn(
+        `[${params.stage}] ${activeModel} slow/busy after ${Date.now() - t0}ms — falling back to ${params.fallbackModel}`
+      );
+      activeModel = params.fallbackModel;
+      activeThinking = 'low';
+      response = await invokeOnce(activeModel, activeThinking, 18_000);
     } else {
       throw err;
     }
@@ -147,7 +176,7 @@ export async function runStructuredAgentCall<T>(params: {
   const outputTokens = usage?.candidatesTokenCount ?? 0;
 
   const costUsd = estimateCallCostUsd({
-    model: params.model,
+    model: activeModel,
     inputTokens,
     cachedInputTokens,
     thinkingTokens,
@@ -157,8 +186,8 @@ export async function runStructuredAgentCall<T>(params: {
   logTokenTelemetry({
     purpose: params.purpose,
     stage: params.stage,
-    modelName: params.model,
-    thinkingLevel: params.thinkingLevel,
+    modelName: activeModel,
+    thinkingLevel: activeThinking,
     inputTokens,
     cachedInputTokens,
     thinkingTokens,
@@ -172,6 +201,7 @@ export async function runStructuredAgentCall<T>(params: {
 
   return {
     data,
+    modelUsed: activeModel,
     inputTokens,
     cachedInputTokens,
     thinkingTokens,
