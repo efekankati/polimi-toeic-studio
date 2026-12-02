@@ -76,6 +76,9 @@ export default function LrSimulator({
   const [mobileP7Tab, setMobileP7Tab] = useState<'passage' | 'questions'>('passage');
 
   const [secondsLeft, setSecondsLeft] = useState(defaultMinutes * 60);
+  const secondsLeftRef = useRef(secondsLeft);
+  secondsLeftRef.current = secondsLeft;
+  const loadGenRef = useRef(0);
   const [submittedResult, setSubmittedResult] = useState<{
     listeningCorrect: number;
     listeningTotal: number;
@@ -125,10 +128,12 @@ export default function LrSimulator({
       : `Part ${config.part || ''} Practice`);
 
   async function loadBank(ignoreCheckpoint = false) {
+    const gen = ++loadGenRef.current;
     setLoading(true);
     try {
       if (!ignoreCheckpoint) {
         const cpRes = await clientApi.getCheckpoint(sessionKey).catch(() => ({ checkpoint: null }));
+        if (loadGenRef.current !== gen) return;
         const saved = cpRes.checkpoint?.state;
         if (saved && Array.isArray(saved.groups) && saved.groups.length > 0) {
           setActiveCheckpointData({
@@ -156,6 +161,7 @@ export default function LrSimulator({
         count: config.customCount,
         testNumber: config.testNumber || 1,
       });
+      if (loadGenRef.current !== gen) return;
       setGroups(res.groups || []);
       setGroupIdx(0);
       setAnswers({});
@@ -165,7 +171,9 @@ export default function LrSimulator({
       setSecondsLeft(defaultMinutes * 60);
       setHydrated(true);
     } finally {
-      setLoading(false);
+      if (loadGenRef.current === gen) {
+        setLoading(false);
+      }
     }
   }
 
@@ -184,18 +192,30 @@ export default function LrSimulator({
       ? `LR_MINI_TEST_${testNum}`
       : `LR_DRILL_${config.part || 'custom'}`;
 
+    let cancelled = false;
+    setPastSummary(null);
     clientApi
       .getAttemptSummary(pKey)
       .then((res) => {
-        if (res.summary) setPastSummary(res.summary);
+        if (!cancelled && res.summary) setPastSummary(res.summary);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [config]);
 
   useEffect(() => {
     if (inBriefing || submittedResult || loading || !groups.length) return;
     const t = setInterval(() => {
-      setSecondsLeft((s) => (s > 1 ? s - 1 : 0));
+      setSecondsLeft((s) => {
+        if (s <= 1) {
+          clearInterval(t);
+          setStatusMsg('Time expired — tap Score & Answer Key to review your results.');
+          return 0;
+        }
+        return s - 1;
+      });
     }, 1000);
     return () => clearInterval(t);
   }, [inBriefing, submittedResult, loading, groups.length]);
@@ -232,7 +252,7 @@ export default function LrSimulator({
     const buildPayload = () => ({
       moduleKind: 'lr' as const,
       label: `${headerTitle} (${answeredCount}/${allQuestions.length} answered • ${formatTimer(
-        secondsLeft
+        secondsLeftRef.current
       )} left)`,
       state: {
         routeMeta: config,
@@ -242,7 +262,7 @@ export default function LrSimulator({
         flagged,
         playedOnce,
         studyMode,
-        secondsLeft,
+        secondsLeft: secondsLeftRef.current,
       },
     });
 
@@ -262,7 +282,7 @@ export default function LrSimulator({
       document.removeEventListener('visibilitychange', handleHide);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, submittedResult, groups, groupIdx, answers, flagged, playedOnce, studyMode, secondsLeft]);
+  }, [hydrated, submittedResult, groups, groupIdx, answers, flagged, playedOnce, studyMode]);
 
   const activeGroup = groups[groupIdx];
 
