@@ -4,7 +4,14 @@ import { EXTRA_LR_POOL } from './lrExpandedPool';
 
 export interface AssembleLrOptions {
   testNumber?: number;
-  preset?: 'full200' | 'mini25' | 'mini50' | 'listening_mini' | 'reading_mini';
+  preset?:
+    | 'full200'
+    | 'mini25'
+    | 'mini50'
+    | 'listening_mini'
+    | 'reading_mini'
+    | 'listening_mini10'
+    | 'reading_mini10';
   fullMock?: boolean;
   part?: number;
   parts?: number[];
@@ -99,6 +106,12 @@ export function assembleLrTest(
   } else if (effectivePreset === 'reading_mini') {
     // 25-Question Reading Focus Mini-Test
     blueprint = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 10, 6: 4, 7: 11 };
+  } else if (effectivePreset === 'listening_mini10') {
+    // 10-Question Listening Slice for 30-Min Full 4-Skills Mini-Test (6 min)
+    blueprint = { 1: 1, 2: 3, 3: 3, 4: 3, 5: 0, 6: 0, 7: 0 };
+  } else if (effectivePreset === 'reading_mini10') {
+    // 10-Question Reading Slice for 30-Min Full 4-Skills Mini-Test (6 min)
+    blueprint = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 3, 6: 4, 7: 3 };
   } else {
     // Custom builder
     const parts = options.parts!;
@@ -135,6 +148,12 @@ export function assembleLrTest(
       stride = groupsNeeded;
     } else if (effectivePreset === 'reading_mini') {
       phaseOffset = p === 5 ? 50 : 10;
+      stride = groupsNeeded;
+    } else if (effectivePreset === 'listening_mini10') {
+      phaseOffset = p === 1 ? 5 : p === 2 ? 12 : 6;
+      stride = groupsNeeded;
+    } else if (effectivePreset === 'reading_mini10') {
+      phaseOffset = p === 5 ? 20 : 4;
       stride = groupsNeeded;
     } else if (effectivePreset === 'mini50') {
       phaseOffset = p === 2 || p === 5 ? 15 : 5;

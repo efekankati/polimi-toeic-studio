@@ -210,6 +210,12 @@ for (let t = 1; t <= 10; t++) {
 
   const lrReadMini = assembleLrTest(lrGroups, { testNumber: t, preset: 'reading_mini' });
   assert.equal(lrReadMini.flatMap((g) => g.questions).length, 25, `Reading Mini ${t} must have 25 Q`);
+
+  const lrListenMini10 = assembleLrTest(lrGroups, { testNumber: t, preset: 'listening_mini10' });
+  assert.equal(lrListenMini10.flatMap((g) => g.questions).length, 10, `Listening Mini10 ${t} must have 10 Q`);
+
+  const lrReadMini10 = assembleLrTest(lrGroups, { testNumber: t, preset: 'reading_mini10' });
+  assert.equal(lrReadMini10.flatMap((g) => g.questions).length, 10, `Reading Mini10 ${t} must have 10 Q`);
 }
 
 // Strict uniqueness assertions: Test 1 vs Test 2 vs Test 3 vs Practice

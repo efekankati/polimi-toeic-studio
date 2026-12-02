@@ -410,7 +410,7 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
       .get(key) as Record<string, unknown> | undefined;
 
     const isTeng = key.startsWith('TENG');
-    const isComplete = key.startsWith('FULL_COMPLETE');
+    const isComplete = key.startsWith('FULL_COMPLETE') || key.startsWith('FULL_MINI30');
     const isSw = key.startsWith('SPK_') || key.startsWith('WRT_');
     const bestScore = isTeng ? Number(r.best_raw || 0) : Number(r.best_scaled || 0);
     const maxScore = isTeng

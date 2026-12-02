@@ -23,7 +23,14 @@ export interface LrLaunchConfig {
   testNumber?: number;
   skipBriefing?: boolean;
   part?: LRPart;
-  preset?: 'mini25' | 'mini50' | 'listening_mini' | 'reading_mini' | 'full200';
+  preset?:
+    | 'mini25'
+    | 'mini50'
+    | 'listening_mini'
+    | 'reading_mini'
+    | 'listening_mini10'
+    | 'reading_mini10'
+    | 'full200';
   customParts?: number[];
   customCount?: number;
   durationMinutes?: number;

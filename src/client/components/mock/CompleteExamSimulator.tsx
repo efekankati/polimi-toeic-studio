@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Headphones,
+  BookOpen,
   Mic,
   PenTool,
   Zap,
@@ -20,15 +21,16 @@ import TengSprintSimulator from '../teng/TengSprintSimulator';
 
 interface Props {
   testNumber: number;
+  variant?: 'full' | 'mini30';
   skipBriefing?: boolean;
   settings: AppSettings;
   onBack: () => void;
   onAttemptSaved: () => void;
 }
 
-type SectionId = 'lr' | 'speaking' | 'writing' | 'teng';
+type SectionId = 'lr' | 'listening' | 'reading' | 'speaking' | 'writing' | 'teng';
 
-const SECTIONS: Array<{
+const FULL_SECTIONS: Array<{
   id: SectionId;
   label: string;
   short: string;
@@ -40,15 +42,30 @@ const SECTIONS: Array<{
   { id: 'teng', label: '4. TENG (30 Q)', short: 'TENG', icon: Zap },
 ];
 
+const MINI30_SECTIONS: Array<{
+  id: SectionId;
+  label: string;
+  short: string;
+  icon: typeof Headphones;
+}> = [
+  { id: 'listening', label: '1. Listening (10 Q • 6m)', short: 'Listen', icon: Headphones },
+  { id: 'reading', label: '2. Reading (10 Q • 6m)', short: 'Read', icon: BookOpen },
+  { id: 'speaking', label: '3. Speaking (5 Q • 8m)', short: 'Speak', icon: Mic },
+  { id: 'writing', label: '4. Writing (3 Q • 10m)', short: 'Write', icon: PenTool },
+];
+
 export default function CompleteExamSimulator({
   testNumber,
+  variant = 'full',
   skipBriefing = false,
   settings,
   onBack,
   onAttemptSaved,
 }: Props) {
+  const isMini30 = variant === 'mini30';
+  const sections = isMini30 ? MINI30_SECTIONS : FULL_SECTIONS;
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
-  const [activeSection, setActiveSection] = useState<SectionId>('lr');
+  const [activeSection, setActiveSection] = useState<SectionId>(isMini30 ? 'listening' : 'lr');
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
   const [completedReport, setCompletedReport] = useState<{
     combinedScaled: number;
@@ -58,7 +75,7 @@ export default function CompleteExamSimulator({
     tengScore: number;
   } | null>(null);
 
-  const partKey = `FULL_COMPLETE_TEST_${testNumber}`;
+  const partKey = isMini30 ? `FULL_MINI30_TEST_${testNumber}` : `FULL_COMPLETE_TEST_${testNumber}`;
 
   useEffect(() => {
     clientApi
@@ -69,14 +86,22 @@ export default function CompleteExamSimulator({
       .catch(() => {});
   }, [partKey]);
 
-  const currentIdx = SECTIONS.findIndex((s) => s.id === activeSection);
+  const currentIdx = sections.findIndex((s) => s.id === activeSection);
 
   async function handleFinishCompleteExam() {
     const [lrSum, spkSum, wrtSum, tengSum] = await Promise.all([
-      clientApi.getAttemptSummary(`LR_MOCK_TEST_${testNumber}`).catch(() => ({ summary: null })),
-      clientApi.getAttemptSummary(`SPK_MOCK_TEST_${testNumber}`).catch(() => ({ summary: null })),
-      clientApi.getAttemptSummary(`WRT_MOCK_TEST_${testNumber}`).catch(() => ({ summary: null })),
-      clientApi.getAttemptSummary(`TENG_TEST_${testNumber}`).catch(() => ({ summary: null })),
+      clientApi
+        .getAttemptSummary(isMini30 ? `LR_MINI_TEST_${testNumber}` : `LR_MOCK_TEST_${testNumber}`)
+        .catch(() => ({ summary: null })),
+      clientApi
+        .getAttemptSummary(isMini30 ? `SPK_MINI_TEST_${testNumber}` : `SPK_MOCK_TEST_${testNumber}`)
+        .catch(() => ({ summary: null })),
+      clientApi
+        .getAttemptSummary(isMini30 ? `WRT_MINI_TEST_${testNumber}` : `WRT_MOCK_TEST_${testNumber}`)
+        .catch(() => ({ summary: null })),
+      isMini30
+        ? Promise.resolve({ summary: null })
+        : clientApi.getAttemptSummary(`TENG_TEST_${testNumber}`).catch(() => ({ summary: null })),
     ]);
 
     const lrScore = lrSum.summary?.lastScore || 0;
@@ -88,6 +113,7 @@ export default function CompleteExamSimulator({
 
     const res = await clientApi.submitCompleteAttempt({
       testNumber,
+      variant,
       lrScore,
       listeningScaled,
       readingScaled,
@@ -109,27 +135,52 @@ export default function CompleteExamSimulator({
   if (inBriefing) {
     return (
       <TestBriefingCard
-        title={`Complete 4-Skills Exam • Test ${testNumber}`}
-        categoryLabel="Full Exam Suite (Every Category Included)"
+        title={
+          isMini30
+            ? `4-Skills Mini-Test (30m) • Test ${testNumber}`
+            : `Complete 4-Skills Exam • Test ${testNumber}`
+        }
+        categoryLabel={
+          isMini30
+            ? 'Balanced 30-Minute 4-Skills Simulation (L + R + S + W)'
+            : 'Full Exam Suite (Every Category Included)'
+        }
         testNumber={testNumber}
         partKey={partKey}
-        durationMinutes={215}
-        questionCount={249}
+        durationMinutes={isMini30 ? 30 : 215}
+        questionCount={isMini30 ? 28 : 249}
         benchmarkTarget={{
           label: 'Polimi Complete Target',
-          scoreRequirement: '1095 / 1390 + 24/30',
+          scoreRequirement: isMini30 ? '1095 / 1390 Proj.' : '1095 / 1390 + 24/30',
         }}
-        partsOverview={[
-          { name: '1. Listening & Reading', detail: '200 Questions • 120 Minutes (10–990)' },
-          { name: '2. Speaking', detail: '11 Tasks (Q1–Q11) • ~20 Minutes (0–200)' },
-          { name: '3. Writing', detail: '8 Tasks (Q1–Q8) • 60 Minutes (0–200)' },
-          { name: '4. Polimi TENG Sprint', detail: '30 Questions • 15 Minutes (OFA ≥ 24/30)' },
-        ]}
-        instructions={[
-          'Includes all 4 Polimi & ETS exam categories in a single unified test edition.',
-          'Each section saves its progress independently so you can take breaks between sections.',
-          'Tap Start Test below when you are ready to begin Section 1 (Listening & Reading).',
-        ]}
+        partsOverview={
+          isMini30
+            ? [
+                { name: '1. Listening (Parts 1–4)', detail: '10 Questions • 6 Minutes' },
+                { name: '2. Reading (Parts 5–7)', detail: '10 Questions • 6 Minutes' },
+                { name: '3. Speaking (5 Core Tasks)', detail: 'Read, Picture, Q&A, Schedule, Opinion • 8m' },
+                { name: '4. Writing (3 Core Tasks)', detail: 'Picture Sentence, Email, Opinion Essay • 10m' },
+              ]
+            : [
+                { name: '1. Listening & Reading', detail: '200 Questions • 120 Minutes (10–990)' },
+                { name: '2. Speaking', detail: '11 Tasks (Q1–Q11) • ~20 Minutes (0–200)' },
+                { name: '3. Writing', detail: '8 Tasks (Q1–Q8) • 60 Minutes (0–200)' },
+                { name: '4. Polimi TENG Sprint', detail: '30 Questions • 15 Minutes (OFA ≥ 24/30)' },
+              ]
+        }
+        instructions={
+          isMini30
+            ? [
+                'Balanced 30-minute sprint covering Listening, Reading, Speaking, and Writing in one session.',
+                'Each section saves its progress independently; tap Next Section in the top bar anytime.',
+                'Tap Start Test below when you are ready to begin Section 1 (Listening).',
+              ]
+            : [
+                'Includes all 4 Polimi & ETS exam categories in a single unified test edition.',
+                'Each section saves its progress independently so you can take breaks between sections.',
+                'Tap Start Test below when you are ready to begin Section 1 (Listening & Reading).',
+              ]
+        }
         summary={pastSummary}
         onStart={() => setInBriefing(false)}
         onBack={onBack}
@@ -192,13 +243,13 @@ export default function CompleteExamSimulator({
             <ArrowLeft className="w-4 h-4" /> Exit Suite
           </button>
           <span className="text-xs sm:text-sm font-bold">
-            Complete 4-Skills • Test {testNumber}
+            {isMini30 ? `4-Skills Mini (30m) • Test ${testNumber}` : `Complete 4-Skills • Test ${testNumber}`}
           </span>
         </div>
 
         {/* 4 Category Switcher */}
         <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-[#767680]/12 dark:bg-[#2C2C2E]">
-          {SECTIONS.map((sec) => {
+          {sections.map((sec) => {
             const Icon = sec.icon;
             const active = activeSection === sec.id;
             return (
@@ -223,17 +274,17 @@ export default function CompleteExamSimulator({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            disabled={currentIdx === 0}
-            onClick={() => setActiveSection(SECTIONS[currentIdx - 1].id)}
+            disabled={currentIdx <= 0}
+            onClick={() => setActiveSection(sections[currentIdx - 1].id)}
             className="ios-btn-secondary px-2.5 py-1.5 min-h-[34px] text-xs disabled:opacity-40"
             title="Previous Section"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          {currentIdx < SECTIONS.length - 1 ? (
+          {currentIdx < sections.length - 1 ? (
             <button
               type="button"
-              onClick={() => setActiveSection(SECTIONS[currentIdx + 1].id)}
+              onClick={() => setActiveSection(sections[currentIdx + 1].id)}
               className="ios-btn-primary px-3 py-1.5 min-h-[34px] text-xs inline-flex items-center gap-1"
             >
               <span>Next Section</span>
@@ -246,14 +297,44 @@ export default function CompleteExamSimulator({
               className="ios-btn-primary bg-[#34C759] hover:bg-[#28A745] px-3 py-1.5 min-h-[34px] text-xs inline-flex items-center gap-1"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Finish Complete Exam</span>
+              <span>{isMini30 ? 'Finish 4-Skills Mini' : 'Finish Complete Exam'}</span>
             </button>
           )}
         </div>
       </div>
 
       {/* Active Category Simulator (starts immediately at Q1 with skipBriefing=true) */}
-      {activeSection === 'lr' ? (
+      {activeSection === 'listening' ? (
+        <LrSimulator
+          key={`mini30-listen-${testNumber}`}
+          config={{
+            mode: 'mini',
+            testNumber,
+            preset: 'listening_mini10',
+            durationMinutes: 6,
+            title: `Section 1: Listening (10 Q • 6m) • Test ${testNumber}`,
+            skipBriefing: true,
+          }}
+          hasApiKey={settings.hasApiKey}
+          onBack={() => setActiveSection('reading')}
+          onAttemptSaved={onAttemptSaved}
+        />
+      ) : activeSection === 'reading' ? (
+        <LrSimulator
+          key={`mini30-read-${testNumber}`}
+          config={{
+            mode: 'mini',
+            testNumber,
+            preset: 'reading_mini10',
+            durationMinutes: 6,
+            title: `Section 2: Reading (10 Q • 6m) • Test ${testNumber}`,
+            skipBriefing: true,
+          }}
+          hasApiKey={settings.hasApiKey}
+          onBack={() => setActiveSection('speaking')}
+          onAttemptSaved={onAttemptSaved}
+        />
+      ) : activeSection === 'lr' ? (
         <LrSimulator
           key={`complete-lr-${testNumber}`}
           config={{
@@ -270,8 +351,8 @@ export default function CompleteExamSimulator({
         />
       ) : activeSection === 'speaking' ? (
         <SpeakingSimulator
-          key={`complete-spk-${testNumber}`}
-          mode="mock"
+          key={`complete-spk-${variant}-${testNumber}`}
+          mode={isMini30 ? 'mini' : 'mock'}
           testNumber={testNumber}
           skipBriefing={true}
           settings={settings}
@@ -280,12 +361,12 @@ export default function CompleteExamSimulator({
         />
       ) : activeSection === 'writing' ? (
         <WritingSimulator
-          key={`complete-wrt-${testNumber}`}
-          mode="mock"
+          key={`complete-wrt-${variant}-${testNumber}`}
+          mode={isMini30 ? 'mini' : 'mock'}
           testNumber={testNumber}
           skipBriefing={true}
           settings={settings}
-          onBack={() => setActiveSection('teng')}
+          onBack={() => (isMini30 ? handleFinishCompleteExam() : setActiveSection('teng'))}
           onAttemptSaved={onAttemptSaved}
         />
       ) : (

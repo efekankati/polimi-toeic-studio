@@ -18,7 +18,7 @@ export type MockCategory = 'complete_full' | 'lr_mock' | 'lr_mini' | 'speaking' 
 
 interface Props {
   testSummaries: Record<string, TestAttemptSummary>;
-  onLaunchComplete: (testNumber: number) => void;
+  onLaunchComplete: (testNumber: number, variant?: 'full' | 'mini30') => void;
   onLaunchLr: (config: LrLaunchConfig) => void;
   onLaunchSpeaking: (mode: 'mini' | 'mock', testNumber: number) => void;
   onLaunchWriting: (mode: 'mini' | 'mock', testNumber: number) => void;
@@ -34,6 +34,7 @@ export default function MockExamSuite({
   onLaunchTeng,
 }: Props) {
   const [category, setCategory] = useState<MockCategory>('complete_full');
+  const [completeSubMode, setCompleteSubMode] = useState<'mini30' | 'full'>('mini30');
   const [speakingSubMode, setSpeakingSubMode] = useState<'mock' | 'mini'>('mock');
   const [writingSubMode, setWritingSubMode] = useState<'mock' | 'mini'>('mock');
   const [showCustomBuilder, setShowCustomBuilder] = useState(false);
@@ -90,6 +91,37 @@ export default function MockExamSuite({
           );
         })}
       </div>
+
+      {/* Sub-mode selector for Full 4-Skills (30-Min Mini vs Full Complete) */}
+      {category === 'complete_full' && (
+        <div className="flex items-center justify-between p-1.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E]/40 text-xs font-semibold">
+          <span className="text-slate-500 px-2">4-Skills Format:</span>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => setCompleteSubMode('mini30')}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                completeSubMode === 'mini30'
+                  ? 'bg-white dark:bg-[#1C1C1E] text-[#007AFF] shadow-2xs font-bold'
+                  : 'text-slate-500'
+              }`}
+            >
+              4-Skills Mini (28 Items • 30m)
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompleteSubMode('full')}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                completeSubMode === 'full'
+                  ? 'bg-white dark:bg-[#1C1C1E] text-[#007AFF] shadow-2xs font-bold'
+                  : 'text-slate-500'
+              }`}
+            >
+              Full Complete (249 Items • ~3.5h)
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Sub-mode selector for Speaking & Writing */}
       {category === 'speaking' && (
@@ -164,11 +196,16 @@ export default function MockExamSuite({
           let onSelectTest = () => {};
 
           if (category === 'complete_full') {
-            partKey = `FULL_COMPLETE_TEST_${testNum}`;
-            durationLabel = '~3.5 Hours (4 Sections)';
-            questionsLabel = '249 Items (L&R + Spk + Wrt + TENG)';
-            targetLabel = 'Complete 4-Skills + TENG Suite';
-            onSelectTest = () => onLaunchComplete(testNum);
+            const isMini30 = completeSubMode === 'mini30';
+            partKey = isMini30 ? `FULL_MINI30_TEST_${testNum}` : `FULL_COMPLETE_TEST_${testNum}`;
+            durationLabel = isMini30 ? '30 Minutes (4 Sections)' : '~3.5 Hours (4 Sections)';
+            questionsLabel = isMini30
+              ? '28 Items (10L + 10R + 5 Spk + 3 Wrt)'
+              : '249 Items (L&R + Spk + Wrt + TENG)';
+            targetLabel = isMini30
+              ? 'Balanced 4-Skills 30-Min Sprint'
+              : 'Complete 4-Skills + TENG Suite';
+            onSelectTest = () => onLaunchComplete(testNum, completeSubMode);
           } else if (category === 'lr_mock') {
             partKey = `LR_MOCK_TEST_${testNum}`;
             durationLabel = '120 Min (2 Hours)';
@@ -243,7 +280,9 @@ export default function MockExamSuite({
 
                 <h3 className="font-bold text-base group-hover:text-[#007AFF] transition">
                   {category === 'complete_full'
-                    ? `Complete 4-Skills Exam — Test ${testNum}`
+                    ? completeSubMode === 'mini30'
+                      ? `4-Skills Mini-Test (30m) — Test ${testNum}`
+                      : `Complete 4-Skills Exam — Test ${testNum}`
                     : category === 'lr_mock'
                     ? `Full TOEIC Mock — Test ${testNum}`
                     : category === 'lr_mini'
