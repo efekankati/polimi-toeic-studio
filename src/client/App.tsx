@@ -196,7 +196,7 @@ export default function App() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5">
           <AnimatePresence mode="wait">
             <motion.div
-              key={activeModule ? activeModule.kind : tab}
+              key={activeModule ? JSON.stringify(activeModule) : tab}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
