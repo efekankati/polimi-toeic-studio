@@ -62,7 +62,15 @@ const sharedEnv = {
 
 const serverProc = spawn(
   process.execPath,
-  ['--no-warnings=ExperimentalWarning', '--watch', tsxCli, path.join(rootDir, 'src/server/index.ts')],
+  [
+    '--no-warnings=ExperimentalWarning',
+    '--watch',
+    `--watch-path=${path.join(rootDir, 'src/server')}`,
+    `--watch-path=${path.join(rootDir, 'src/lib')}`,
+    `--watch-path=${path.join(rootDir, 'src/shared')}`,
+    tsxCli,
+    path.join(rootDir, 'src/server/index.ts'),
+  ],
   { cwd: rootDir, stdio: ['ignore', 'inherit', 'inherit'], env: sharedEnv }
 );
 

@@ -196,44 +196,64 @@ export async function evaluateSpeakingSubmission(params: {
     ? settings.auditorHighThinking
     : settings.auditorLowThinking;
 
-  // Ultra-Budget Mode uses gemini-3.8-flash (low) on short drills Q1-Q10, keeping gemini-4-hydrogen on Q11
-  if (settings.ultraBudgetMode && params.task.questionNumber < 11 && !params.isFullMock) {
-    auditorModel = settings.ultraBudgetModel;
-    auditorThinking = settings.ultraBudgetThinking;
-  }
-
-  // Automatic confidence / borderline escalation on short drills
-  if (
+  // Ultra-Budget Mode uses fast minimal/low audit on short drills Q1-Q10, keeping full auditor on Q11/Mock
+  const isFastDrill = settings.ultraBudgetMode && params.task.questionNumber < 11 && !params.isFullMock;
+  if (isFastDrill) {
+    auditorModel = settings.examinerModel;
+    auditorThinking = 'minimal';
+  } else if (
     !isHighWeightSpk &&
     (s1Res.data.confidence < 0.85 || isBorderlinePolimi) &&
     auditorThinking === 'low'
   ) {
-    auditorThinking = 'medium';
+    auditorThinking = 'low';
   }
 
-  // STAGE 2: Cross-Model Multimodal Adversarial Auditor & Arbitrator
-  const s2Res = await runStructuredAgentCall<Stage2AuditorReport>({
-    purpose: `Speaking Q${params.task.questionNumber}`,
-    stage: 'stage2_auditor',
-    model: auditorModel,
-    thinkingLevel: auditorThinking,
-    systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
-    contents: [
-      {
-        text: `${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
-          stage0
-        )}\nSTAGE_1_EXAMINER_REPORT_JSON: ${JSON.stringify(
-          s1Res.data
-        )}\nListen directly to the attached raw audio to verify pronunciation, stress, intonation, and transcript accuracy, then output your merged Audit + Arbitration JSON.`,
-      },
-      audioPart,
-    ],
-    responseSchema: STAGE2_AUDITOR_SCHEMA,
-  });
+  // Run STAGE 2 (Adversarial Auditor) & STAGE 3 (Italian Coach) IN PARALLEL to slash latency!
+  const s1Transcript = s1Res.data.transcript || '(No transcript)';
+  const [s2Res, s3Res] = await Promise.all([
+    runStructuredAgentCall<Stage2AuditorReport>({
+      purpose: `Speaking Q${params.task.questionNumber}`,
+      stage: 'stage2_auditor',
+      model: auditorModel,
+      thinkingLevel: auditorThinking,
+      timeoutMs: isFastDrill ? 12_000 : 18_000,
+      fallbackModel: settings.examinerModel,
+      systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
+      contents: [
+        {
+          text: `${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
+            stage0
+          )}\nSTAGE_1_EXAMINER_REPORT_JSON: ${JSON.stringify(
+            s1Res.data
+          )}\nListen directly to the attached raw audio to verify pronunciation, stress, intonation, and transcript accuracy, then output your merged Audit + Arbitration JSON.`,
+        },
+        audioPart,
+      ],
+      responseSchema: STAGE2_AUDITOR_SCHEMA,
+    }),
+    runStructuredAgentCall<Stage3CoachReport>({
+      purpose: `Speaking Q${params.task.questionNumber}`,
+      stage: 'stage3_coach',
+      model: settings.coachModel,
+      thinkingLevel: settings.coachThinking,
+      timeoutMs: 15_000,
+      systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
+      contents: `TASK: Speaking Q${params.task.questionNumber} — ${params.task.promptText}\n${
+        params.task.readAloudText ? `TARGET_TEXT: ${params.task.readAloudText}\n` : ''
+      }VERIFIED_TRANSCRIPT: "${s1Transcript}"\nPRELIMINARY_SCORE: ${
+        s1Res.data.preliminaryRubricScore
+      }/${params.task.maxRubricScore}\nDETECTED_ERRORS: ${JSON.stringify(
+        s1Res.data.detectedErrors
+      )}\nGenerate concise Italian-native L1 interference coaching, a B2+/C1 side-by-side upgrade, a / pause + **BOLD** stress practice script, and a 60s micro-drill.`,
+      responseSchema: STAGE3_COACH_SCHEMA,
+      temperature: 0.35,
+    }),
+  ]);
 
   telemetry.push({
     stage: 'stage2_auditor',
-    model: auditorModel,
+    model: s2Res.modelUsed,
     thinkingLevel: auditorThinking,
     inputTokens: s2Res.inputTokens,
     cachedInputTokens: s2Res.cachedInputTokens,
@@ -248,76 +268,62 @@ export async function evaluateSpeakingSubmission(params: {
     escalatedTieBreaker: false,
   };
 
-  // Conditional Escalation Only: abs(scoreDelta) >= 1.5 rubric points (hard-capped at 1 retry)
+  // Conditional Escalation Only: abs(scoreDelta) >= 1.5 rubric points (hard-capped at 1 retry with 18s timeout)
   const actualDelta =
     s2Res.data.finalRubricScore - s1Res.data.preliminaryRubricScore;
   if (Math.abs(actualDelta) >= 1.5) {
-    const tieRes = await runStructuredAgentCall<Stage2AuditorReport>({
-      purpose: `Speaking Q${params.task.questionNumber} Tie-Breaker`,
-      stage: 'stage2_tiebreaker',
-      model: settings.auditorModel, // Always use primary gemini-4-hydrogen for tie-breaker
-      thinkingLevel: 'high',
-      systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
-      contents: [
-        {
-          text: `TIE-BREAKER ARBITRATION REQUIRED (Disagreement >= 1.5 rubric points).\n${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
-            stage0
-          )}\nAGENT_1_SCORE: ${s1Res.data.preliminaryRubricScore} (${JSON.stringify(
-            s1Res.data
-          )})\nAUDITOR_PASS_1_SCORE: ${s2Res.data.finalRubricScore} (${JSON.stringify(
-            s2Res.data
-          )})\nRe-listen carefully to the raw audio and issue the definitive binding score.`,
-        },
-        audioPart,
-      ],
-      responseSchema: STAGE2_AUDITOR_SCHEMA,
-    });
+    try {
+      const tieRes = await runStructuredAgentCall<Stage2AuditorReport>({
+        purpose: `Speaking Q${params.task.questionNumber} Tie-Breaker`,
+        stage: 'stage2_tiebreaker',
+        model: settings.auditorModel,
+        thinkingLevel: 'medium',
+        timeoutMs: 18_000,
+        fallbackModel: settings.examinerModel,
+        systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
+        contents: [
+          {
+            text: `TIE-BREAKER ARBITRATION REQUIRED (Disagreement >= 1.5 rubric points).\n${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
+              stage0
+            )}\nAGENT_1_SCORE: ${s1Res.data.preliminaryRubricScore} (${JSON.stringify(
+              s1Res.data
+            )})\nAUDITOR_PASS_1_SCORE: ${s2Res.data.finalRubricScore} (${JSON.stringify(
+              s2Res.data
+            )})\nRe-listen carefully to the raw audio and issue the definitive binding score.`,
+          },
+          audioPart,
+        ],
+        responseSchema: STAGE2_AUDITOR_SCHEMA,
+      });
 
-    telemetry.push({
-      stage: 'stage2_tiebreaker',
-      model: settings.auditorModel,
-      thinkingLevel: 'high',
-      inputTokens: tieRes.inputTokens,
-      cachedInputTokens: tieRes.cachedInputTokens,
-      thinkingTokens: tieRes.thinkingTokens,
-      outputTokens: tieRes.outputTokens,
-      costUsd: tieRes.costUsd,
-      latencyMs: tieRes.latencyMs,
-    });
+      telemetry.push({
+        stage: 'stage2_tiebreaker',
+        model: tieRes.modelUsed,
+        thinkingLevel: 'medium',
+        inputTokens: tieRes.inputTokens,
+        cachedInputTokens: tieRes.cachedInputTokens,
+        thinkingTokens: tieRes.thinkingTokens,
+        outputTokens: tieRes.outputTokens,
+        costUsd: tieRes.costUsd,
+        latencyMs: tieRes.latencyMs,
+      });
 
-    finalStage2 = {
-      ...tieRes.data,
-      scoreDelta: Number(
-        (tieRes.data.finalRubricScore - s1Res.data.preliminaryRubricScore).toFixed(2)
-      ),
-      escalatedTieBreaker: true,
-      tieBreakerNote: `Triggered high-thinking tie-breaker because initial audit delta was ${actualDelta.toFixed(
-        1
-      )} pts.`,
-    };
+      finalStage2 = {
+        ...tieRes.data,
+        scoreDelta: Number(
+          (tieRes.data.finalRubricScore - s1Res.data.preliminaryRubricScore).toFixed(2)
+        ),
+        escalatedTieBreaker: true,
+        tieBreakerNote: `Triggered tie-breaker because initial audit delta was ${actualDelta.toFixed(
+          1
+        )} pts.`,
+      };
+    } catch {
+      finalStage2.scoreDelta = Number(actualDelta.toFixed(2));
+    }
   } else {
     finalStage2.scoreDelta = Number(actualDelta.toFixed(2));
   }
-
-  // STAGE 3: Italian-Native Performance Coach (Strictly Text-Only — NEVER re-uploads audio!)
-  const verifiedTranscript =
-    finalStage2.verifiedTranscript || s1Res.data.transcript || '(No transcript)';
-  const s3Res = await runStructuredAgentCall<Stage3CoachReport>({
-    purpose: `Speaking Q${params.task.questionNumber}`,
-    stage: 'stage3_coach',
-    model: settings.coachModel,
-    thinkingLevel: settings.coachThinking,
-    systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
-    contents: `TASK: Speaking Q${params.task.questionNumber} — ${params.task.promptText}\n${
-      params.task.readAloudText ? `TARGET_TEXT: ${params.task.readAloudText}\n` : ''
-    }VERIFIED_TRANSCRIPT: "${verifiedTranscript}"\nFINAL_CALIBRATED_SCORE: ${
-      finalStage2.finalRubricScore
-    }/${params.task.maxRubricScore}\nVERIFIED_ERRORS: ${JSON.stringify(
-      finalStage2.verifiedErrors
-    )}\nGenerate concise Italian-native L1 interference coaching, a B2+/C1 side-by-side upgrade, a / pause + **BOLD** stress practice script, and a 60s micro-drill.`,
-    responseSchema: STAGE3_COACH_SCHEMA,
-    temperature: 0.35,
-  });
 
   telemetry.push({
     stage: 'stage3_coach',
@@ -456,38 +462,52 @@ export async function evaluateWritingSubmission(params: {
     ? settings.auditorHighThinking
     : settings.auditorLowThinking;
 
-  // Ultra-Budget Mode uses gemini-3.8-flash on short drills Q1-5 while keeping gemini-4-hydrogen on Q6-8
-  if (settings.ultraBudgetMode && params.task.questionNumber <= 5 && !params.isFullMock) {
-    auditorModel = settings.ultraBudgetModel;
-    auditorThinking = settings.ultraBudgetThinking;
+  // Ultra-Budget Mode uses fast minimal audit on short drills Q1-5 while keeping full auditor on Q6-8/Mock
+  const isFastWrtDrill = settings.ultraBudgetMode && params.task.questionNumber <= 5 && !params.isFullMock;
+  if (isFastWrtDrill) {
+    auditorModel = settings.examinerModel;
+    auditorThinking = 'minimal';
   }
 
-  if (
-    !isHighWeightWrt &&
-    (s1Res.data.confidence < 0.85 || isBorderlinePolimi) &&
-    auditorThinking === 'low'
-  ) {
-    auditorThinking = 'medium';
-  }
-
-  // STAGE 2: Cross-Model Adversarial Auditor & Single-Pass Arbitrator
-  const s2Res = await runStructuredAgentCall<Stage2AuditorReport>({
-    purpose: `Writing Q${params.task.questionNumber}`,
-    stage: 'stage2_auditor',
-    model: auditorModel,
-    thinkingLevel: auditorThinking,
-    systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
-    contents: `${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
-      stage0
-    )}\nORIGINAL_CANDIDATE_WRITING:\n"""\n${params.text.trim()}\n"""\nSTAGE_1_EXAMINER_REPORT_JSON: ${JSON.stringify(
-      s1Res.data
-    )}\nIndependently audit Stage 1's grading against the original text, directives, and Stage 0 word/target counts, then output your merged Audit + Arbitration JSON.`,
-    responseSchema: STAGE2_AUDITOR_SCHEMA,
-  });
+  // Run STAGE 2 (Adversarial Auditor) & STAGE 3 (Italian Coach) IN PARALLEL!
+  const [s2Res, s3Res] = await Promise.all([
+    runStructuredAgentCall<Stage2AuditorReport>({
+      purpose: `Writing Q${params.task.questionNumber}`,
+      stage: 'stage2_auditor',
+      model: auditorModel,
+      thinkingLevel: auditorThinking,
+      timeoutMs: isFastWrtDrill ? 12_000 : 18_000,
+      fallbackModel: settings.examinerModel,
+      systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
+      contents: `${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
+        stage0
+      )}\nORIGINAL_CANDIDATE_WRITING:\n"""\n${params.text.trim()}\n"""\nSTAGE_1_EXAMINER_REPORT_JSON: ${JSON.stringify(
+        s1Res.data
+      )}\nIndependently audit Stage 1's grading against the original text, directives, and Stage 0 word/target counts, then output your merged Audit + Arbitration JSON.`,
+      responseSchema: STAGE2_AUDITOR_SCHEMA,
+    }),
+    runStructuredAgentCall<Stage3CoachReport>({
+      purpose: `Writing Q${params.task.questionNumber}`,
+      stage: 'stage3_coach',
+      model: settings.coachModel,
+      thinkingLevel: settings.coachThinking,
+      timeoutMs: 15_000,
+      systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
+      contents: `TASK: Writing Q${params.task.questionNumber} (${params.task.category}) — ${
+        params.task.promptText
+      }\nCANDIDATE_TEXT:\n"""\n${params.text.trim()}\n"""\nPRELIMINARY_SCORE: ${
+        s1Res.data.preliminaryRubricScore
+      }/${params.task.maxRubricScore}\nDETECTED_ERRORS: ${JSON.stringify(
+        s1Res.data.detectedErrors
+      )}\nGenerate concise Italian-native L1 interference coaching, a B2+/C1 side-by-side upgrade, a short aloud rhythm script, and a 60s micro-drill.`,
+      responseSchema: STAGE3_COACH_SCHEMA,
+      temperature: 0.35,
+    }),
+  ]);
 
   telemetry.push({
     stage: 'stage2_auditor',
-    model: auditorModel,
+    model: s2Res.modelUsed,
     thinkingLevel: auditorThinking,
     inputTokens: s2Res.inputTokens,
     cachedInputTokens: s2Res.cachedInputTokens,
@@ -505,65 +525,53 @@ export async function evaluateWritingSubmission(params: {
   const actualDelta =
     s2Res.data.finalRubricScore - s1Res.data.preliminaryRubricScore;
   if (Math.abs(actualDelta) >= 1.5) {
-    const tieRes = await runStructuredAgentCall<Stage2AuditorReport>({
-      purpose: `Writing Q${params.task.questionNumber} Tie-Breaker`,
-      stage: 'stage2_tiebreaker',
-      model: settings.auditorModel,
-      thinkingLevel: 'high',
-      systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
-      contents: `TIE-BREAKER ARBITRATION REQUIRED (Delta >= 1.5 pts).\n${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
-        stage0
-      )}\nORIGINAL_TEXT:\n"""\n${params.text.trim()}\n"""\nAGENT_1: ${JSON.stringify(
-        s1Res.data
-      )}\nAUDITOR_PASS_1: ${JSON.stringify(
-        s2Res.data
-      )}\nIssue definitive binding rubric score.`,
-      responseSchema: STAGE2_AUDITOR_SCHEMA,
-    });
+    try {
+      const tieRes = await runStructuredAgentCall<Stage2AuditorReport>({
+        purpose: `Writing Q${params.task.questionNumber} Tie-Breaker`,
+        stage: 'stage2_tiebreaker',
+        model: settings.auditorModel,
+        thinkingLevel: 'medium',
+        timeoutMs: 18_000,
+        fallbackModel: settings.examinerModel,
+        systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
+        contents: `TIE-BREAKER ARBITRATION REQUIRED (Delta >= 1.5 pts).\n${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
+          stage0
+        )}\nORIGINAL_TEXT:\n"""\n${params.text.trim()}\n"""\nAGENT_1: ${JSON.stringify(
+          s1Res.data
+        )}\nAUDITOR_PASS_1: ${JSON.stringify(
+          s2Res.data
+        )}\nIssue definitive binding rubric score.`,
+        responseSchema: STAGE2_AUDITOR_SCHEMA,
+      });
 
-    telemetry.push({
-      stage: 'stage2_tiebreaker',
-      model: settings.auditorModel,
-      thinkingLevel: 'high',
-      inputTokens: tieRes.inputTokens,
-      cachedInputTokens: tieRes.cachedInputTokens,
-      thinkingTokens: tieRes.thinkingTokens,
-      outputTokens: tieRes.outputTokens,
-      costUsd: tieRes.costUsd,
-      latencyMs: tieRes.latencyMs,
-    });
+      telemetry.push({
+        stage: 'stage2_tiebreaker',
+        model: tieRes.modelUsed,
+        thinkingLevel: 'medium',
+        inputTokens: tieRes.inputTokens,
+        cachedInputTokens: tieRes.cachedInputTokens,
+        thinkingTokens: tieRes.thinkingTokens,
+        outputTokens: tieRes.outputTokens,
+        costUsd: tieRes.costUsd,
+        latencyMs: tieRes.latencyMs,
+      });
 
-    finalStage2 = {
-      ...tieRes.data,
-      scoreDelta: Number(
-        (tieRes.data.finalRubricScore - s1Res.data.preliminaryRubricScore).toFixed(2)
-      ),
-      escalatedTieBreaker: true,
-      tieBreakerNote: `Triggered high-thinking tie-breaker because initial audit delta was ${actualDelta.toFixed(
-        1
-      )} pts.`,
-    };
+      finalStage2 = {
+        ...tieRes.data,
+        scoreDelta: Number(
+          (tieRes.data.finalRubricScore - s1Res.data.preliminaryRubricScore).toFixed(2)
+        ),
+        escalatedTieBreaker: true,
+        tieBreakerNote: `Triggered tie-breaker because initial audit delta was ${actualDelta.toFixed(
+          1
+        )} pts.`,
+      };
+    } catch {
+      finalStage2.scoreDelta = Number(actualDelta.toFixed(2));
+    }
   } else {
     finalStage2.scoreDelta = Number(actualDelta.toFixed(2));
   }
-
-  // STAGE 3: Italian-Native Performance Coach (Compact Text-Only — omits SVG/image payloads!)
-  const s3Res = await runStructuredAgentCall<Stage3CoachReport>({
-    purpose: `Writing Q${params.task.questionNumber}`,
-    stage: 'stage3_coach',
-    model: settings.coachModel,
-    thinkingLevel: settings.coachThinking,
-    systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
-    contents: `TASK: Writing Q${params.task.questionNumber} (${params.task.category}) — ${
-      params.task.promptText
-    }\nCANDIDATE_TEXT:\n"""\n${params.text.trim()}\n"""\nFINAL_CALIBRATED_SCORE: ${
-      finalStage2.finalRubricScore
-    }/${params.task.maxRubricScore}\nVERIFIED_ERRORS: ${JSON.stringify(
-      finalStage2.verifiedErrors
-    )}\nGenerate concise Italian-native L1 interference coaching, a B2+/C1 side-by-side upgrade, a short aloud rhythm script, and a 60s micro-drill.`,
-    responseSchema: STAGE3_COACH_SCHEMA,
-    temperature: 0.35,
-  });
 
   telemetry.push({
     stage: 'stage3_coach',
