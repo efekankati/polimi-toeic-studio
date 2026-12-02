@@ -207,6 +207,7 @@ export const clientApi = {
 
   submitCompleteAttempt: (payload: {
     testNumber: number;
+    variant?: 'full' | 'mini30';
     lrScore: number;
     listeningScaled?: number | null;
     readingScaled?: number | null;
