@@ -51,6 +51,8 @@ export default function WritingSimulator({
 
   // Official ETS Timers: Q1-5 share 8:00 (480s), Q6 is 10:00 (600s), Q7 is 10:00 (600s), Q8 is 30:00 (1800s)
   const [secondsLeft, setSecondsLeft] = useState(480);
+  const secondsLeftRef = useRef(secondsLeft);
+  secondsLeftRef.current = secondsLeft;
   const [grading, setGrading] = useState(false);
   const [evaluations, setEvaluations] = useState<Record<string, MultiAgentEvaluation>>({});
   const [errorMsg, setErrorMsg] = useState('');
@@ -183,7 +185,7 @@ export default function WritingSimulator({
         drafts,
         lockedTasks,
         checkedDirectives,
-        secondsLeft,
+        secondsLeft: secondsLeftRef.current,
       },
     });
 
@@ -202,7 +204,7 @@ export default function WritingSimulator({
       clearTimeout(t);
       document.removeEventListener('visibilitychange', handleHide);
     };
-  }, [hydrated, tasks, taskIdx, drafts, lockedTasks, checkedDirectives, secondsLeft, mode, sessionKey]);
+  }, [hydrated, tasks, taskIdx, drafts, lockedTasks, checkedDirectives, mode, testNumber, sessionKey]);
 
   // Live zero-cost Stage 0 metrics as user types!
   const liveStage0 = useMemo(() => {
@@ -219,14 +221,14 @@ export default function WritingSimulator({
     setGrading(true);
     setErrorMsg('');
     try {
-      if (mode === 'mock' && (activeTask.questionNumber === 6 || activeTask.questionNumber === 7)) {
-        setLockedTasks((prev) => ({ ...prev, [activeTask.id]: true }));
-      }
       const res = await clientApi.evaluateWriting({
         taskId: activeTask.id,
         text: currentText,
         isFullMock: mode === 'mock',
       });
+      if (mode === 'mock' && (activeTask.questionNumber === 6 || activeTask.questionNumber === 7)) {
+        setLockedTasks((prev) => ({ ...prev, [activeTask.id]: true }));
+      }
       setEvaluations((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
       onAttemptSaved();
       setTimeout(() => {
@@ -237,6 +239,34 @@ export default function WritingSimulator({
     } finally {
       setGrading(false);
     }
+  }
+
+  async function handleExitWithSave() {
+    const nonEmptyCount = Object.values(drafts).filter((d) => d && d.trim().length > 0).length;
+    if (hydrated && tasks.length && nonEmptyCount > 0) {
+      await clientApi
+        .saveCheckpoint(
+          sessionKey,
+          {
+            moduleKind: 'writing',
+            label: `TOEIC Writing ${mode === 'mock' ? 'Mock' : 'Studio'} (Q${
+              tasks[taskIdx]?.questionNumber || 1
+            } • ${nonEmptyCount} draft${nonEmptyCount > 1 ? 's' : ''} saved)`,
+            state: {
+              routeMeta: { mode, testNumber, qNum: tasks[taskIdx]?.questionNumber || 1 },
+              taskIdx,
+              drafts,
+              lockedTasks,
+              checkedDirectives,
+              secondsLeft: secondsLeftRef.current,
+            },
+          },
+          true
+        )
+        .catch(() => {});
+    }
+    onAttemptSaved();
+    onBack();
   }
 
   if (!activeTask) {
@@ -354,10 +384,7 @@ export default function WritingSimulator({
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={() => {
-              onAttemptSaved();
-              onBack();
-            }}
+            onClick={handleExitWithSave}
             className="ios-btn-secondary px-3 py-1.5 min-h-[38px] text-xs"
           >
             <ArrowLeft className="w-4 h-4" /> Save &amp; Exit
