@@ -15,7 +15,9 @@ import {
   updateSettings,
   listLrGroups,
   listSpeakingTasks,
+  findSpeakingTaskById,
   listWritingTasks,
+  findWritingTaskById,
   listTengQuestions,
   recordExamAttempt,
   recordPartAccuracy,
@@ -417,7 +419,7 @@ app.post('/api/evaluate/speaking', async (req, res) => {
       isFullMock = false,
     } = req.body || {};
 
-    const task = listSpeakingTasks().find((t) => t.id === taskId);
+    const task = findSpeakingTaskById(String(taskId || ''));
     if (!task) {
       return res.status(404).json({ error: 'Speaking task not found.' });
     }
@@ -458,7 +460,7 @@ app.post('/api/evaluate/speaking', async (req, res) => {
 app.post('/api/evaluate/writing', async (req, res) => {
   try {
     const { taskId, text = '', isFullMock = false } = req.body || {};
-    const task = listWritingTasks().find((t) => t.id === taskId) || listWritingTasks(1, 'practice').find((t) => t.id === taskId);
+    const task = findWritingTaskById(String(taskId || ''));
     if (!task) {
       return res.status(404).json({ error: 'Writing task not found.' });
     }

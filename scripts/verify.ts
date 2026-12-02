@@ -7,7 +7,9 @@ import {
   getPublicSettings,
   listLrGroups,
   listSpeakingTasks,
+  findSpeakingTaskById,
   listWritingTasks,
+  findWritingTaskById,
   listTengQuestions,
   recordExamAttempt,
   getTestAttemptSummaries,
@@ -459,6 +461,26 @@ try {
     (apiTeng5.questions as Array<{ stem: string }>)[0].stem,
     'HTTP /api/bank/teng Test 4 and Test 5 must serve distinct questions'
   );
+
+  // Verify findSpeakingTaskById & findWritingTaskById resolve Practice, Mini 1..10, and Mock 1..10
+  for (const mode of ['practice', 'mini', 'mock'] as const) {
+    const spkList = listSpeakingTasks(mode === 'practice' ? 1 : 5, mode);
+    for (const st of spkList) {
+      assert.equal(findSpeakingTaskById(st.id)?.id, st.id, `findSpeakingTaskById failed for ${st.id}`);
+    }
+    const wrtList = listWritingTasks(mode === 'practice' ? 1 : 5, mode);
+    for (const wt of wrtList) {
+      assert.equal(findWritingTaskById(wt.id)?.id, wt.id, `findWritingTaskById failed for ${wt.id}`);
+    }
+  }
+
+  // Ensure /api/evaluate/speaking finds a Speaking Mini-Test task (returns Stage 0 400 on tiny audio, NOT 404!)
+  const spkEvalRes = await fetch(`http://127.0.0.1:${apiPort}/api/evaluate/speaking`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskId: 'spk-mini-t3-q1', audioBase64: '', durationSec: 0.2 }),
+  });
+  assert.notEqual(spkEvalRes.status, 404, 'Speaking Mini-Test task must not return 404 Not Found');
 } finally {
   apiSrv.close();
 }
