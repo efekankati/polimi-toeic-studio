@@ -315,6 +315,24 @@ export function listSpeakingTasks(testNumber?: number, mode?: string): SpeakingT
   return getSpeakingTasksForTest(testNumber || 1, mode);
 }
 
+export function findSpeakingTaskById(taskId: string): SpeakingTaskSpec | undefined {
+  if (!taskId) return undefined;
+  const fromPractice = getSpeakingPracticeTasks().find((t) => t.id === taskId);
+  if (fromPractice) return fromPractice;
+
+  for (let n = 1; n <= 10; n++) {
+    const fromMock = getSpeakingTasksForTest(n, 'mock').find((t) => t.id === taskId);
+    if (fromMock) return fromMock;
+    const fromMini = getSpeakingTasksForTest(n, 'mini').find((t) => t.id === taskId);
+    if (fromMini) return fromMini;
+  }
+
+  const row = db
+    .prepare('SELECT payload_json FROM speaking_tasks WHERE id = ?')
+    .get(taskId) as { payload_json: string } | undefined;
+  return row ? (JSON.parse(row.payload_json) as SpeakingTaskSpec) : undefined;
+}
+
 export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
   db.prepare(
     'INSERT OR REPLACE INTO speaking_tasks (id, pack_id, question_number, payload_json) VALUES (?, ?, ?, ?)'
@@ -324,6 +342,24 @@ export function saveGeneratedSpeakingTask(task: SpeakingTaskSpec): void {
 export function listWritingTasks(testNumber?: number, mode?: string): WritingTaskSpec[] {
   if (mode === 'practice') return getWritingPracticeTasks();
   return getWritingTasksForTest(testNumber || 1, mode);
+}
+
+export function findWritingTaskById(taskId: string): WritingTaskSpec | undefined {
+  if (!taskId) return undefined;
+  const fromPractice = getWritingPracticeTasks().find((t) => t.id === taskId);
+  if (fromPractice) return fromPractice;
+
+  for (let n = 1; n <= 10; n++) {
+    const fromMock = getWritingTasksForTest(n, 'mock').find((t) => t.id === taskId);
+    if (fromMock) return fromMock;
+    const fromMini = getWritingTasksForTest(n, 'mini').find((t) => t.id === taskId);
+    if (fromMini) return fromMini;
+  }
+
+  const row = db
+    .prepare('SELECT payload_json FROM writing_tasks WHERE id = ?')
+    .get(taskId) as { payload_json: string } | undefined;
+  return row ? (JSON.parse(row.payload_json) as WritingTaskSpec) : undefined;
 }
 
 export function saveGeneratedWritingTask(task: WritingTaskSpec): void {
