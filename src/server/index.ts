@@ -436,10 +436,11 @@ app.post('/api/writing/submit', (req, res) => {
   res.json({ ok: true, partKey });
 });
 
-// Submit Complete 4-Skills Exam (L&R + Speaking + Writing + TENG)
+// Submit Complete 4-Skills Exam (Full ~3.5h or 30-Min 4-Skills Mini-Test)
 app.post('/api/complete/submit', (req, res) => {
   const {
     testNumber = 1,
+    variant = 'full',
     lrScore = 0,
     listeningScaled = null,
     readingScaled = null,
@@ -448,19 +449,20 @@ app.post('/api/complete/submit', (req, res) => {
     tengScore = 0,
   } = req.body || {};
   const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
-  const partKey = `FULL_COMPLETE_TEST_${tNum}`;
+  const isMini30 = variant === 'mini30';
+  const partKey = isMini30 ? `FULL_MINI30_TEST_${tNum}` : `FULL_COMPLETE_TEST_${tNum}`;
   const combinedScaled = Number(lrScore) + Number(speakingScore) + Number(writingScore);
   recordExamAttempt({
     id: crypto.randomUUID(),
-    examType: 'complete_full',
+    examType: isMini30 ? 'complete_mini30' : 'complete_full',
     partKey,
     rawScore: Number(tengScore),
-    maxRawScore: 30,
+    maxRawScore: isMini30 ? 28 : 30,
     scaledScore: combinedScaled,
     maxScaledScore: 1390,
     listeningScaled: listeningScaled !== null ? Number(listeningScaled) : null,
     readingScaled: readingScaled !== null ? Number(readingScaled) : null,
-    metadata: { speakingScore, writingScore, tengScore, lrScore },
+    metadata: { variant, speakingScore, writingScore, tengScore, lrScore },
   });
   res.json({ ok: true, partKey, combinedScaled });
 });

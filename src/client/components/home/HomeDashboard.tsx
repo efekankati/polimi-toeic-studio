@@ -32,6 +32,7 @@ interface Props {
   onLaunchSpeaking: (qNum?: number, mode?: 'practice' | 'mini' | 'mock', testNumber?: number) => void;
   onLaunchWriting: (qNum?: number, mode?: 'practice' | 'mini' | 'mock', testNumber?: number) => void;
   onLaunchTeng: (testNumber?: number) => void;
+  onLaunchCompleteMini?: (testNumber: number) => void;
   onOpenReview: () => void;
   onOpenSettings: () => void;
 }
@@ -116,13 +117,14 @@ export default function HomeDashboard({
   onLaunchSpeaking,
   onLaunchWriting,
   onLaunchTeng,
+  onLaunchCompleteMini,
   onOpenReview,
   onOpenSettings,
 }: Props) {
   const [quickMiniTestNum, setQuickMiniTestNum] = useState(1);
   const [quickMiniKind, setQuickMiniKind] = useState<
-    'mini25' | 'listening_mini' | 'reading_mini' | 'speaking_mini' | 'writing_mini' | 'teng'
-  >('mini25');
+    'full_mini30' | 'mini25' | 'listening_mini' | 'reading_mini' | 'speaking_mini' | 'writing_mini' | 'teng'
+  >('full_mini30');
   const targets = resolvePolimiTargets(
     settings.polimiPreset,
     settings.customLrTarget,
@@ -284,12 +286,20 @@ export default function HomeDashboard({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3.5">
               <div className="w-12 h-12 rounded-2xl bg-[#007AFF] text-white flex items-center justify-center shrink-0 font-bold text-sm tabular-nums">
-                {quickMiniKind === 'writing_mini' ? '25m' : quickMiniKind === 'speaking_mini' ? '8m' : '15m'}
+                {quickMiniKind === 'full_mini30'
+                  ? '30m'
+                  : quickMiniKind === 'writing_mini'
+                  ? '25m'
+                  : quickMiniKind === 'speaking_mini'
+                  ? '8m'
+                  : '15m'}
               </div>
               <div>
                 <div className="font-bold text-[16px]">
                   Quick Mini-Test • Test {quickMiniTestNum} (
-                  {quickMiniKind === 'mini25'
+                  {quickMiniKind === 'full_mini30'
+                    ? 'Full 4-Skills • L+R+S+W'
+                    : quickMiniKind === 'mini25'
                     ? 'L&R Balanced • 25 Q'
                     : quickMiniKind === 'listening_mini'
                     ? 'Listening Focus • 25 Q'
@@ -310,14 +320,16 @@ export default function HomeDashboard({
             <button
               type="button"
               onClick={() => {
-                if (quickMiniKind === 'speaking_mini') {
+                if (quickMiniKind === 'full_mini30' && onLaunchCompleteMini) {
+                  onLaunchCompleteMini(quickMiniTestNum);
+                } else if (quickMiniKind === 'speaking_mini') {
                   onLaunchSpeaking(1, 'mini', quickMiniTestNum);
                 } else if (quickMiniKind === 'writing_mini') {
                   onLaunchWriting(1, 'mini', quickMiniTestNum);
                 } else if (quickMiniKind === 'teng') {
                   onLaunchTeng(quickMiniTestNum);
                 } else {
-                  onLaunchLr('mock', undefined, quickMiniTestNum, quickMiniKind);
+                  onLaunchLr('mock', undefined, quickMiniTestNum, quickMiniKind === 'full_mini30' ? 'mini25' : quickMiniKind);
                 }
               }}
               className="ios-btn-primary text-xs px-4 py-2"
@@ -328,6 +340,7 @@ export default function HomeDashboard({
           <div className="flex flex-wrap gap-1.5">
             {(
               [
+                { id: 'full_mini30', label: '4-Skills (30m)' },
                 { id: 'mini25', label: 'L&R Balanced' },
                 { id: 'listening_mini', label: 'Listening' },
                 { id: 'reading_mini', label: 'Reading' },

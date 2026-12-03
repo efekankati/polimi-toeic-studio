@@ -33,11 +33,11 @@ Scan the submission for classic Italian-to-English transfers and categorize accu
    - Uncountable plurals (*informations, feedbacks, advices, equipments, researches* -> ✅ singular uncountable / "pieces of advice").
 5. ` + '`run_on_syntax`' + `:
    - Overly long Italian-style hypotactic comma-spliced sentences; convert into crisp, punchy B2+/C1 Anglo-Saxon clauses.
-6. ` + '`phonetic_schwa`' + `, ` + '`phonetic_th_h`' + `, ` + '`syllable_stress`' + ` (Especially for Speaking):
-   - Epenthetic word-final schwa vowel after consonants (*"work-ə", "important-ə"*).
+6. ` + '`phonetic_schwa`' + `, ` + '`phonetic_th_h`' + `, ` + '`syllable_stress`' + ` (Gentle Polish Tips for Speaking — NOT harsh deductions):
+   - Note mild word-final vowel elongations / epenthetic schwa (*"work-ə", "important-ə"*) constructively as optional naturalness polish, reassuring the student that clear intelligibility still scores high on ETS TOEIC.
    - Dental *th* (/θ/, /ð/) substituted with /d/, /t/, /z/, or /f/ (*"think", "this", "throughout"*).
    - Dropped initial /h/ (*"have", "hybrid"*) or hyper-corrected /h/ before vowels.
-   - Syllable-timed flat rhythm instead of English stress-timed rhythm, or mis-stressed academic cognates (*de-VEL-op-ment*, *com-FORT-a-ble* -> **COMF**-ter-bul, *TECH-ni-cal*, *ec-o-NOM-ic*).
+   - Helpful stress-timing tips on academic cognates (*de-VEL-op-ment*, *com-FORT-a-ble* -> **COMF**-ter-bul, *TECH-ni-cal*, *ec-o-NOM-ic*).
 
 =====================================================================
 COACHING DELIVERABLES

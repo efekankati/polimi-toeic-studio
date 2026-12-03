@@ -45,7 +45,7 @@ type ActiveModule =
       skipBriefing?: boolean;
     }
   | { kind: 'teng'; testNumber?: number; skipBriefing?: boolean }
-  | { kind: 'complete'; testNumber: number; skipBriefing?: boolean };
+  | { kind: 'complete'; testNumber: number; variant?: 'full' | 'mini30'; skipBriefing?: boolean };
 
 export default function App() {
   const [data, setData] = useState<BootstrapResponse | null>(null);
@@ -233,6 +233,7 @@ export default function App() {
                 ) : activeModule.kind === 'complete' ? (
                   <CompleteExamSimulator
                     testNumber={activeModule.testNumber}
+                    variant={activeModule.variant}
                     skipBriefing={activeModule.skipBriefing}
                     settings={data.settings}
                     onBack={() => setActiveModule(null)}
@@ -322,6 +323,9 @@ export default function App() {
                   }
                   onLaunchTeng={(testNumber = 1) =>
                     setActiveModule({ kind: 'teng', testNumber })
+                  }
+                  onLaunchCompleteMini={(testNumber = 1) =>
+                    setActiveModule({ kind: 'complete', testNumber, variant: 'mini30' })
                   }
                   onOpenReview={() => setTab('review')}
                   onOpenSettings={() => setTab('settings')}
@@ -428,8 +432,8 @@ export default function App() {
               ) : tab === 'mock' ? (
                 <MockExamSuite
                   testSummaries={data.testSummaries || {}}
-                  onLaunchComplete={(testNumber) =>
-                    setActiveModule({ kind: 'complete', testNumber })
+                  onLaunchComplete={(testNumber, variant = 'full') =>
+                    setActiveModule({ kind: 'complete', testNumber, variant })
                   }
                   onLaunchLr={(config) => setActiveModule({ kind: 'lr', ...config })}
                   onLaunchSpeaking={(mode, testNumber) =>
