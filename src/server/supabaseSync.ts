@@ -17,12 +17,16 @@ export function isSupabaseEnabled(): boolean {
 }
 
 function buildHeaders(key: string, extra?: Record<string, string>): Record<string, string> {
-  return {
+  const headers: Record<string, string> = {
     apikey: key,
-    Authorization: `Bearer ${key}`,
     'Content-Type': 'application/json',
     ...extra,
   };
+  // Legacy Supabase JWT keys (eyJ...) require Authorization: Bearer; new sb_publishable_/sb_secret_ keys use apikey only
+  if (key.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
 }
 
 async function fetchTable<T>(table: string): Promise<T[]> {
