@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 import {
   initDatabase,
+  hydrateFromSupabase,
+  isSupabaseEnabled,
   STORAGE_DIR,
   RECORDINGS_DIR,
   getPublicSettings,
@@ -67,6 +69,51 @@ const startHttpsServer = process.argv.includes('--https');
 
 app.use(cors());
 app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ extended: false }));
+
+// Optional Cloud Access PIN Gate (only active when APP_ACCESS_PIN env var is set)
+const ACCESS_PIN = (process.env.APP_ACCESS_PIN || '').trim();
+if (ACCESS_PIN) {
+  const expectedToken = sha256Hex(`polimi-pin:${ACCESS_PIN}`);
+  const hasValidCookie = (req: express.Request): boolean => {
+    const cookieHeader = req.headers.cookie || '';
+    return cookieHeader.split(';').some((part) => part.trim() === `polimi_pin=${expectedToken}`);
+  };
+
+  app.post('/api/auth/pin', (req, res) => {
+    const pin = String(req.body?.pin || '').trim();
+    if (pin !== ACCESS_PIN) {
+      return res.status(401).send('Invalid PIN. <a href="/">Try again</a>');
+    }
+    res.setHeader(
+      'Set-Cookie',
+      `polimi_pin=${expectedToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
+    );
+    return res.redirect('/');
+  });
+
+  app.use((req, res, next) => {
+    if (req.path === '/api/health' || req.path === '/api/auth/pin' || hasValidCookie(req)) {
+      return next();
+    }
+    if (req.path.startsWith('/api/')) {
+      return res.status(401).json({ error: 'Access PIN required.' });
+    }
+    return res.status(200).send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Polimi TOEIC Studio — Access</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#F2F2F7;color:#111}
+form{background:#fff;padding:28px;border-radius:20px;box-shadow:0 8px 30px rgba(0,0,0,.08);width:min(340px,90vw);display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:18px}p{margin:0;font-size:13px;color:#64748b}
+input{padding:12px 14px;border-radius:12px;border:1px solid #cbd5e1;font-size:16px}
+button{padding:12px;border:0;border-radius:12px;background:#007AFF;color:#fff;font-weight:700;font-size:15px;cursor:pointer}</style></head>
+<body><form method="POST" action="/api/auth/pin"><h1>Polimi TOEIC 4-Skills Studio</h1>
+<p>Enter your study passcode to continue.</p>
+<input name="pin" type="password" inputmode="numeric" placeholder="Passcode" required autofocus />
+<button type="submit">Unlock Studio</button></form></body></html>`);
+  });
+}
+
 app.use('/storage', express.static(STORAGE_DIR));
 
 // 1-Tap iOS Local Root CA download endpoint (.crt served as x509 configuration profile)
@@ -80,6 +127,7 @@ app.get('/api/certs/root-ca.crt', (_req, res) => {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
+    supabaseConnected: isSupabaseEnabled(),
     lanIps: getLanIps(),
     port: PORT,
     httpsPort: HTTPS_PORT,
@@ -600,22 +648,26 @@ if (fs.existsSync(distDir)) {
 }
 
 if (process.env.VITEST !== '1') {
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[api] HTTP server bound to http://0.0.0.0:${PORT}`);
-  });
-
-  if (startHttpsServer) {
-    const tls = ensureLocalHttpsCerts();
-    https
-      .createServer(
-        {
-          key: fs.readFileSync(tls.serverKeyPath),
-          cert: fs.readFileSync(tls.serverCertPath),
-        },
-        app
-      )
-      .listen(HTTPS_PORT, '0.0.0.0', () => {
-        console.log(`[api] HTTPS PWA server bound to https://0.0.0.0:${HTTPS_PORT}`);
+  hydrateFromSupabase()
+    .catch(() => {})
+    .finally(() => {
+      app.listen(PORT, '0.0.0.0', () => {
+        console.log(`[api] HTTP server bound to http://0.0.0.0:${PORT}`);
       });
-  }
+
+      if (startHttpsServer) {
+        const tls = ensureLocalHttpsCerts();
+        https
+          .createServer(
+            {
+              key: fs.readFileSync(tls.serverKeyPath),
+              cert: fs.readFileSync(tls.serverCertPath),
+            },
+            app
+          )
+          .listen(HTTPS_PORT, '0.0.0.0', () => {
+            console.log(`[api] HTTPS PWA server bound to https://0.0.0.0:${HTTPS_PORT}`);
+          });
+      }
+    });
 }
