@@ -292,4 +292,10 @@ export const clientApi = {
       `/api/checkpoints/${encodeURIComponent(key)}`,
       { method: 'DELETE' }
     ),
+
+  unlockPin: (pin: string) =>
+    apiFetch<{ ok: boolean; unlocked: boolean }>('/api/auth/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    }),
 };

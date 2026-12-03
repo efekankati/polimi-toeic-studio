@@ -11,6 +11,7 @@ import {
   Mic,
   PenTool,
   Zap,
+  Lock,
 } from 'lucide-react';
 import type { LRPart } from '../shared/types';
 import { clientApi, type BootstrapResponse } from './utils/api';
@@ -49,6 +50,11 @@ type ActiveModule =
 
 export default function App() {
   const [data, setData] = useState<BootstrapResponse | null>(null);
+  const [pinRequired, setPinRequired] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinSubmitting, setPinSubmitting] = useState(false);
+  const [bootError, setBootError] = useState('');
   const [tab, setTab] = useState<TabId>(() => {
     const saved = localStorage.getItem('polimi_last_tab') as TabId | null;
     return saved || 'home';
@@ -75,19 +81,46 @@ export default function App() {
   }, [activeModule]);
 
   const loadBootstrap = useCallback(async () => {
-    const res = await clientApi.getBootstrap();
-    // Fresh-start support: if server progress was reset, drop remembered tab / open test in this browser
-    const epoch = String(res.progressResetEpoch || 0);
-    const seen = localStorage.getItem('polimi_reset_epoch');
-    if (seen !== epoch) {
-      localStorage.removeItem('polimi_active_module');
-      localStorage.removeItem('polimi_last_tab');
-      setActiveModule(null);
-      setTab('home');
-      localStorage.setItem('polimi_reset_epoch', epoch);
+    try {
+      setBootError('');
+      const res = await clientApi.getBootstrap();
+      setPinRequired(false);
+      // Fresh-start support: if server progress was reset, drop remembered tab / open test in this browser
+      const epoch = String(res.progressResetEpoch || 0);
+      const seen = localStorage.getItem('polimi_reset_epoch');
+      if (seen !== epoch) {
+        localStorage.removeItem('polimi_active_module');
+        localStorage.removeItem('polimi_last_tab');
+        setActiveModule(null);
+        setTab('home');
+        localStorage.setItem('polimi_reset_epoch', epoch);
+      }
+      setData(res);
+    } catch (err: unknown) {
+      const e = err as Error & { code?: string };
+      if (e.code === 'PIN_REQUIRED') {
+        setPinRequired(true);
+      } else {
+        setBootError(e.message || 'Could not connect to server.');
+      }
     }
-    setData(res);
   }, []);
+
+  const handlePinUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinInput.trim() || pinSubmitting) return;
+    setPinSubmitting(true);
+    setPinError('');
+    try {
+      await clientApi.unlockPin(pinInput.trim());
+      setPinInput('');
+      await loadBootstrap();
+    } catch (err: unknown) {
+      setPinError(err instanceof Error ? err.message : 'Incorrect passcode.');
+    } finally {
+      setPinSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     loadBootstrap();
@@ -108,10 +141,58 @@ export default function App() {
     return () => media.removeEventListener('change', apply);
   }, [data?.settings.theme]);
 
+  if (pinRequired) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950">
+        <form
+          onSubmit={handlePinUnlock}
+          className="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xl p-7 space-y-5 text-center"
+        >
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <Lock className="w-7 h-7" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Polimi TOEIC Studio</h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Enter your access passcode to unlock your study workspace.
+            </p>
+          </div>
+          <input
+            type="password"
+            inputMode="text"
+            autoFocus
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value)}
+            placeholder="Passcode"
+            className="w-full rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-center text-lg tracking-widest text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          {pinError && <p className="text-sm font-medium text-rose-600 dark:text-rose-400">{pinError}</p>}
+          <button
+            type="submit"
+            disabled={pinSubmitting || !pinInput.trim()}
+            className="w-full rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold py-3 transition"
+          >
+            {pinSubmitting ? 'Unlocking...' : 'Unlock'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   if (!data) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-sm font-semibold text-slate-500">Loading Polimi TOEIC Studio...</div>
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 p-6">
+        <div className="text-sm font-semibold text-slate-500">
+          {bootError || 'Loading Polimi TOEIC Studio...'}
+        </div>
+        {bootError && (
+          <button
+            onClick={() => loadBootstrap()}
+            className="rounded-xl bg-indigo-600 text-white text-xs font-semibold px-4 py-2"
+          >
+            Retry
+          </button>
+        )}
       </div>
     );
   }
