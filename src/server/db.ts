@@ -20,6 +20,19 @@ import {
 import { getSpeakingTasksForTest, getSpeakingPracticeTasks } from './banks/speakingPacks';
 import { getWritingTasksForTest, getWritingPracticeTasks } from './banks/writingPacks';
 import { getTengQuestionsForTest } from './banks/tengPacks';
+import {
+  hydrateSqliteFromSupabase,
+  isSupabaseEnabled,
+  syncClearAllProgressTables,
+  syncDelete,
+  syncUpsert,
+} from './supabaseSync';
+
+export { isSupabaseEnabled };
+
+export async function hydrateFromSupabase() {
+  return hydrateSqliteFromSupabase(db);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const STORAGE_DIR = path.resolve(__dirname, '..', '..', 'storage');
@@ -283,16 +296,24 @@ export function updateSettings(patch: Record<string, unknown>): AppSettings {
   `);
 
   db.exec('BEGIN');
+  const syncedRows: Array<Record<string, unknown>> = [];
   try {
     for (const [k, v] of Object.entries(patch)) {
       if (allowedKeys.includes(k) && v !== undefined) {
-        stmt.run(k, JSON.stringify(v));
+        const jsonVal = JSON.stringify(v);
+        stmt.run(k, jsonVal);
+        if (k !== 'geminiApiKey') {
+          syncedRows.push({ key: k, value_json: jsonVal, updated_at: new Date().toISOString() });
+        }
       }
     }
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  }
+  if (syncedRows.length > 0) {
+    syncUpsert('toeic_kv_settings', syncedRows, 'key');
   }
   return getPublicSettings();
 }
@@ -460,6 +481,13 @@ export function recordPartAccuracy(bucketKey: string, score: number, maxScore: n
       max_sum = max_sum + excluded.max_sum,
       updated_at = datetime('now')
   `).run(bucketKey, score, maxScore);
+
+  const row = db
+    .prepare('SELECT * FROM part_accuracy_stats WHERE bucket_key = ?')
+    .get(bucketKey) as Record<string, unknown> | undefined;
+  if (row) {
+    syncUpsert('toeic_part_accuracy_stats', row, 'bucket_key');
+  }
 }
 
 export function recordExamAttempt(params: {
@@ -474,10 +502,12 @@ export function recordExamAttempt(params: {
   readingScaled?: number | null;
   metadata?: unknown;
 }): void {
+  const createdAt = new Date().toISOString();
+  const metaJson = params.metadata ? JSON.stringify(params.metadata) : null;
   db.prepare(`
     INSERT INTO exam_attempts
-      (id, exam_type, part_key, raw_score, max_raw_score, scaled_score, max_scaled_score, listening_scaled, reading_scaled, metadata_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, exam_type, part_key, raw_score, max_raw_score, scaled_score, max_scaled_score, listening_scaled, reading_scaled, metadata_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     params.id,
     params.examType,
@@ -488,7 +518,25 @@ export function recordExamAttempt(params: {
     params.maxScaledScore,
     params.listeningScaled ?? null,
     params.readingScaled ?? null,
-    params.metadata ? JSON.stringify(params.metadata) : null
+    metaJson,
+    createdAt
+  );
+  syncUpsert(
+    'toeic_exam_attempts',
+    {
+      id: params.id,
+      exam_type: params.examType,
+      part_key: params.partKey,
+      raw_score: params.rawScore,
+      max_raw_score: params.maxRawScore,
+      scaled_score: params.scaledScore,
+      max_scaled_score: params.maxScaledScore,
+      listening_scaled: params.listeningScaled ?? null,
+      reading_scaled: params.readingScaled ?? null,
+      metadata_json: metaJson,
+      created_at: createdAt,
+    },
+    'id'
   );
 }
 
@@ -502,15 +550,16 @@ export function upsertSrsMistake(params: {
   explanationIt: string;
   explanationEn: string;
 }): void {
+  const nowIso = new Date().toISOString();
   db.prepare(`
     INSERT INTO srs_mistakes
-      (dedup_key, source_type, part_label, front_prompt, user_mistake, correct_target, explanation_it, explanation_en, srs_box, interval_days, due_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, datetime('now'))
+      (dedup_key, source_type, part_label, front_prompt, user_mistake, correct_target, explanation_it, explanation_en, srs_box, interval_days, due_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
     ON CONFLICT(dedup_key) DO UPDATE SET
       user_mistake = excluded.user_mistake,
       srs_box = 0,
       interval_days = 0,
-      due_at = datetime('now')
+      due_at = excluded.due_at
   `).run(
     params.dedupKey,
     params.sourceType,
@@ -519,7 +568,28 @@ export function upsertSrsMistake(params: {
     params.userMistake,
     params.correctTarget,
     params.explanationIt,
-    params.explanationEn
+    params.explanationEn,
+    nowIso,
+    nowIso
+  );
+  syncUpsert(
+    'toeic_srs_mistakes',
+    {
+      dedup_key: params.dedupKey,
+      source_type: params.sourceType,
+      part_label: params.partLabel,
+      front_prompt: params.frontPrompt,
+      user_mistake: params.userMistake,
+      correct_target: params.correctTarget,
+      explanation_it: params.explanationIt,
+      explanation_en: params.explanationEn,
+      srs_box: 0,
+      ease_factor: 2.5,
+      interval_days: 0,
+      due_at: nowIso,
+      created_at: nowIso,
+    },
+    'dedup_key'
   );
 }
 
@@ -581,6 +651,25 @@ export function reviewSrsMistake(cardId: number, rating: 'again' | 'hard' | 'goo
     SET srs_box = ?, ease_factor = ?, interval_days = ?, due_at = ?
     WHERE id = ?
   `).run(box, ease, interval, nextDue, cardId);
+  syncUpsert(
+    'toeic_srs_mistakes',
+    {
+      dedup_key: String(row.dedup_key),
+      source_type: String(row.source_type),
+      part_label: String(row.part_label),
+      front_prompt: String(row.front_prompt),
+      user_mistake: String(row.user_mistake),
+      correct_target: String(row.correct_target),
+      explanation_it: String(row.explanation_it),
+      explanation_en: String(row.explanation_en),
+      srs_box: box,
+      ease_factor: ease,
+      interval_days: interval,
+      due_at: nextDue,
+      created_at: String(row.created_at || new Date().toISOString()),
+    },
+    'dedup_key'
+  );
 }
 
 export function getCachedEvaluation(sha256Key: string): MultiAgentEvaluation | null {
@@ -610,15 +699,31 @@ export function getCachedEvaluation(sha256Key: string): MultiAgentEvaluation | n
 }
 
 export function saveCachedEvaluation(evaluation: MultiAgentEvaluation): void {
+  const evalJson = JSON.stringify(evaluation);
+  const createdAt = evaluation.createdAt || new Date().toISOString();
   db.prepare(`
-    INSERT OR REPLACE INTO ai_eval_cache (sha256_key, task_id, modality, question_number, evaluation_json)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO ai_eval_cache (sha256_key, task_id, modality, question_number, evaluation_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
   `).run(
     evaluation.sha256Key,
     evaluation.taskId,
     evaluation.modality,
     evaluation.questionNumber,
-    JSON.stringify(evaluation)
+    evalJson,
+    createdAt
+  );
+  syncUpsert(
+    'toeic_ai_eval_cache',
+    {
+      sha256_key: evaluation.sha256Key,
+      task_id: evaluation.taskId,
+      modality: evaluation.modality,
+      question_number: evaluation.questionNumber,
+      evaluation_json: evalJson,
+      hit_count: 1,
+      created_at: createdAt,
+    },
+    'sha256_key'
   );
 }
 
@@ -634,10 +739,11 @@ export function logTokenTelemetry(entry: {
   costUsd: number;
   cacheHit?: number;
 }): void {
-  db.prepare(`
+  const createdAt = new Date().toISOString();
+  const res = db.prepare(`
     INSERT INTO token_telemetry
-      (purpose, stage, model_name, thinking_level, input_tokens, cached_input_tokens, thinking_tokens, output_tokens, cost_usd, cache_hit)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (purpose, stage, model_name, thinking_level, input_tokens, cached_input_tokens, thinking_tokens, output_tokens, cost_usd, cache_hit, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     entry.purpose,
     entry.stage,
@@ -648,7 +754,26 @@ export function logTokenTelemetry(entry: {
     entry.thinkingTokens,
     entry.outputTokens,
     entry.costUsd,
-    entry.cacheHit ?? 0
+    entry.cacheHit ?? 0,
+    createdAt
+  );
+  syncUpsert(
+    'toeic_token_telemetry',
+    {
+      id: `${Date.now()}-${String(res.lastInsertRowid)}`,
+      purpose: entry.purpose,
+      stage: entry.stage,
+      model_name: entry.modelName,
+      thinking_level: entry.thinkingLevel,
+      input_tokens: entry.inputTokens,
+      cached_input_tokens: entry.cachedInputTokens,
+      thinking_tokens: entry.thinkingTokens,
+      output_tokens: entry.outputTokens,
+      cost_usd: entry.costUsd,
+      cache_hit: entry.cacheHit ?? 0,
+      created_at: createdAt,
+    },
+    'id'
   );
 }
 
@@ -806,15 +931,28 @@ export function upsertSessionCheckpoint(params: {
   label: string;
   state: Record<string, unknown>;
 }): void {
+  const updatedAt = new Date().toISOString();
+  const stateJson = JSON.stringify(params.state);
   db.prepare(`
     INSERT INTO session_checkpoints (session_key, module_kind, label, state_json, updated_at)
-    VALUES (?, ?, ?, ?, datetime('now'))
+    VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(session_key) DO UPDATE SET
       module_kind = excluded.module_kind,
       label = excluded.label,
       state_json = excluded.state_json,
-      updated_at = datetime('now')
-  `).run(params.sessionKey, params.moduleKind, params.label, JSON.stringify(params.state));
+      updated_at = excluded.updated_at
+  `).run(params.sessionKey, params.moduleKind, params.label, stateJson, updatedAt);
+  syncUpsert(
+    'toeic_session_checkpoints',
+    {
+      session_key: params.sessionKey,
+      module_kind: params.moduleKind,
+      label: params.label,
+      state_json: stateJson,
+      updated_at: updatedAt,
+    },
+    'session_key'
+  );
 }
 
 export function getSessionCheckpoint(sessionKey: string): {
@@ -855,6 +993,7 @@ export function listActiveCheckpoints(): SessionCheckpointMeta[] {
 
 export function deleteSessionCheckpoint(sessionKey: string): void {
   db.prepare('DELETE FROM session_checkpoints WHERE session_key = ?').run(sessionKey);
+  syncDelete('toeic_session_checkpoints', `session_key=eq.${encodeURIComponent(sessionKey)}`);
 }
 
 
@@ -892,6 +1031,16 @@ export function resetAllProgress(): { backupPath: string } {
       fs.rmSync(path.join(RECORDINGS_DIR, f), { force: true });
     }
   }
+  syncClearAllProgressTables();
+  syncUpsert(
+    'toeic_kv_settings',
+    {
+      key: 'progressResetEpoch',
+      value_json: JSON.stringify(getProgressResetEpoch()),
+      updated_at: new Date().toISOString(),
+    },
+    'key'
+  );
   return { backupPath };
 }
 
