@@ -349,6 +349,39 @@ export default function MockExamSuite({
                   <div className="text-[11px] font-medium text-slate-400">
                     {targetLabel} • Full Answer Key
                   </div>
+                  {completed &&
+                    (summary?.listeningScaled != null ||
+                      summary?.readingScaled != null ||
+                      summary?.speakingScore != null ||
+                      summary?.writingScore != null) && (
+                      <div className="flex flex-wrap gap-1 pt-1.5 text-[10px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                        {summary?.listeningScaled != null && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#007AFF]/10 text-[#007AFF]">
+                            L: {summary.listeningScaled}/495
+                          </span>
+                        )}
+                        {summary?.readingScaled != null && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#34C759]/12 text-[#248A3D] dark:text-[#30D158]">
+                            R: {summary.readingScaled}/495
+                          </span>
+                        )}
+                        {summary?.speakingScore != null && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#FF2D55]/10 text-[#FF2D55]">
+                            S: {summary.speakingScore}/200
+                          </span>
+                        )}
+                        {summary?.writingScore != null && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#5856D6]/12 text-[#5856D6]">
+                            W: {summary.writingScore}/200
+                          </span>
+                        )}
+                        {summary?.tengScore != null && category === 'complete_full' && completeSubMode === 'full' && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#FF9500]/15 text-[#FF9500]">
+                            TENG: {summary.tengScore}/30
+                          </span>
+                        )}
+                      </div>
+                    )}
                 </div>
               </div>
 

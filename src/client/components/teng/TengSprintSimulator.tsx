@@ -26,6 +26,11 @@ export default function TengSprintSimulator({
   const [secondsLeft, setSecondsLeft] = useState(15 * 60); // 15 minutes
   const secondsLeftRef = useRef(secondsLeft);
   secondsLeftRef.current = secondsLeft;
+  const latestCheckpointRef = useRef<{
+    moduleKind: 'teng';
+    label: string;
+    state: Record<string, unknown>;
+  } | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
@@ -62,18 +67,31 @@ export default function TengSprintSimulator({
   }, [testNumber, sessionKey, partKey]);
 
   useEffect(() => {
-    if (!hydrated || submitted || Object.keys(answers).length === 0) return;
+    if (!hydrated || submitted || Object.keys(answers).length === 0) {
+      if (submitted) latestCheckpointRef.current = null;
+      return;
+    }
+    const payload = {
+      moduleKind: 'teng' as const,
+      label: `Polimi TENG Sprint Test ${testNumber} (${Object.keys(answers).length}/${questions.length || 30} answered)`,
+      state: { routeMeta: { testNumber }, answers, secondsLeft: secondsLeftRef.current },
+    };
+    latestCheckpointRef.current = payload;
     const t = setTimeout(() => {
-      clientApi
-        .saveCheckpoint(sessionKey, {
-          moduleKind: 'teng',
-          label: `Polimi TENG Sprint Test ${testNumber} (${Object.keys(answers).length}/${questions.length || 30} answered)`,
-          state: { routeMeta: { testNumber }, answers, secondsLeft: secondsLeftRef.current },
-        })
-        .catch(() => {});
+      latestCheckpointRef.current = null;
+      clientApi.saveCheckpoint(sessionKey, payload).catch(() => {});
     }, 800);
     return () => clearTimeout(t);
   }, [hydrated, submitted, answers, questions.length, sessionKey, testNumber]);
+
+  useEffect(() => {
+    return () => {
+      if (latestCheckpointRef.current) {
+        clientApi.saveCheckpoint(sessionKey, latestCheckpointRef.current, true).catch(() => {});
+        latestCheckpointRef.current = null;
+      }
+    };
+  }, [sessionKey]);
 
   useEffect(() => {
     if (inBriefing || submitted || !questions.length) return;
@@ -89,6 +107,7 @@ export default function TengSprintSimulator({
   );
 
   async function handleExitWithSave() {
+    latestCheckpointRef.current = null;
     if (hydrated && !submitted && Object.keys(answers).length > 0) {
       await clientApi
         .saveCheckpoint(
@@ -107,6 +126,7 @@ export default function TengSprintSimulator({
   }
 
   async function handleSubmit() {
+    latestCheckpointRef.current = null;
     setSubmitted(true);
     await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
     await clientApi.submitTengAttempt(rawScore, questions.length || 30, testNumber);

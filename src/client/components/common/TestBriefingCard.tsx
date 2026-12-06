@@ -145,9 +145,37 @@ export default function TestBriefingCard({
                     </span>
                   )}
                 </div>
-                {summary?.listeningScaled != null && summary?.readingScaled != null && (
-                  <div className="text-xs opacity-80 tabular-nums">
-                    Listening: {summary.listeningScaled} • Reading: {summary.readingScaled}
+                {(summary?.listeningScaled != null ||
+                  summary?.readingScaled != null ||
+                  summary?.speakingScore != null ||
+                  summary?.writingScore != null ||
+                  summary?.tengScore != null) && (
+                  <div className="flex flex-wrap gap-1.5 pt-1.5 text-[11px] font-bold tabular-nums">
+                    {summary?.listeningScaled != null && (
+                      <span className="px-2 py-0.5 rounded-md bg-white/75 dark:bg-black/25">
+                        Listening: {summary.listeningScaled}/495
+                      </span>
+                    )}
+                    {summary?.readingScaled != null && (
+                      <span className="px-2 py-0.5 rounded-md bg-white/75 dark:bg-black/25">
+                        Reading: {summary.readingScaled}/495
+                      </span>
+                    )}
+                    {summary?.speakingScore != null && (
+                      <span className="px-2 py-0.5 rounded-md bg-white/75 dark:bg-black/25">
+                        Speaking: {summary.speakingScore}/200
+                      </span>
+                    )}
+                    {summary?.writingScore != null && (
+                      <span className="px-2 py-0.5 rounded-md bg-white/75 dark:bg-black/25">
+                        Writing: {summary.writingScore}/200
+                      </span>
+                    )}
+                    {summary?.tengScore != null && summary.tengScore > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-white/75 dark:bg-black/25">
+                        TENG: {summary.tengScore}/30
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

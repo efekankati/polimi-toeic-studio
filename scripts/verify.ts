@@ -669,6 +669,20 @@ try {
   ).json() as { combinedScaled: number };
   assert.equal(compSub.combinedScaled, lSub.listeningScaled + rSub.readingScaled + 160 + 150);
 
+  const compSum = await getJson('/api/attempts/summary?partKey=FULL_MINI30_TEST_5');
+  const cs = compSum.summary as {
+    listeningScaled: number;
+    readingScaled: number;
+    lrScore: number;
+    speakingScore: number;
+    writingScore: number;
+  };
+  assert.equal(cs.listeningScaled, lSub.listeningScaled);
+  assert.equal(cs.readingScaled, rSub.readingScaled);
+  assert.equal(cs.lrScore, lSub.listeningScaled + rSub.readingScaled);
+  assert.equal(cs.speakingScore, 160);
+  assert.equal(cs.writingScore, 150);
+
   db.prepare(
     "DELETE FROM exam_attempts WHERE part_key IN ('LR_LISTEN_MINI10_TEST_5','LR_READ_MINI10_TEST_5','SPK_MINI_TEST_5','WRT_MINI_TEST_5','FULL_MINI30_TEST_5')"
   ).run();

@@ -32,6 +32,15 @@ import {
 import MultiAgentResultSheet from '../results/MultiAgentResultSheet';
 import TestBriefingCard from '../common/TestBriefingCard';
 
+export interface SavedSpeakingTake {
+  base64: string;
+  mimeType: string;
+  durationSec: number;
+  rmsDb: number;
+  silenceRatio: number;
+  clippingDetected: boolean;
+}
+
 const SCHEDULE_REFERENCE_ANSWERS: Record<number, string> = {
   8: 'The first keynote lecture is "Grid-Scale Battery Storage" by Dr. Hannah Lindqvist from 10:00 to 11:15 A.M. in Auditorium A.',
   9: 'No—although the time (11:30–12:45) is unchanged, Prof. Matteo Ferri’s Urban Micro-Mobility workshop was moved from Room B-101 to Room B-204 due to AV upgrades.',
@@ -70,6 +79,7 @@ export default function SpeakingSimulator({
   const [grading, setGrading] = useState(false);
   const [evaluation, setEvaluation] = useState<MultiAgentEvaluation | null>(null);
   const [sessionEvals, setSessionEvals] = useState<Record<string, MultiAgentEvaluation>>({});
+  const [recordedTakes, setRecordedTakes] = useState<Record<string, SavedSpeakingTake>>({});
   const [showRefAnswer, setShowRefAnswer] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
@@ -113,8 +123,12 @@ export default function SpeakingSimulator({
       const savedState = cpRes.checkpoint?.state as Record<string, unknown> | undefined;
       const savedQNum = savedState?.qNum as number | undefined;
       const savedEvals = (savedState?.sessionEvals as Record<string, MultiAgentEvaluation>) || {};
+      const savedTakes = (savedState?.recordedTakes as Record<string, SavedSpeakingTake>) || {};
       if (Object.keys(savedEvals).length > 0) {
         setSessionEvals(savedEvals);
+      }
+      if (Object.keys(savedTakes).length > 0) {
+        setRecordedTakes(savedTakes);
       }
       if (cpRes.checkpoint) {
         setActiveCheckpointData({
@@ -310,6 +324,30 @@ export default function SpeakingSimulator({
       playExamBeep(660, 0.16);
       setRecording(result);
       setPhase('recorded');
+      if (activeTask && mode !== 'practice') {
+        const takeMeta: SavedSpeakingTake = {
+          base64: result.base64,
+          mimeType: result.mimeType,
+          durationSec: result.durationSec,
+          rmsDb: result.rmsDb,
+          silenceRatio: result.silenceRatio,
+          clippingDetected: result.clippingDetected,
+        };
+        const nextTakes = { ...recordedTakes, [activeTask.id]: takeMeta };
+        setRecordedTakes(nextTakes);
+        clientApi
+          .saveCheckpoint(sessionKey, {
+            moduleKind: 'speaking',
+            label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Mini'} (${Object.keys(nextTakes).length}/${tasks.length} recorded)`,
+            state: {
+              routeMeta: { mode, testNumber, qNum: activeTask.questionNumber },
+              qNum: activeTask.questionNumber,
+              sessionEvals,
+              recordedTakes: nextTakes,
+            },
+          })
+          .catch(() => {});
+      }
     } catch (err: unknown) {
       setPhase('idle');
       setErrorMsg(err instanceof Error ? err.message : 'Failed stopping recorder.');
@@ -366,6 +404,7 @@ export default function SpeakingSimulator({
                 routeMeta: { mode, testNumber, qNum: activeTask.questionNumber },
                 qNum: activeTask.questionNumber,
                 sessionEvals: nextSessionEvals,
+                recordedTakes,
               },
             })
             .catch(() => {}),
@@ -375,6 +414,70 @@ export default function SpeakingSimulator({
       onAttemptSaved();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Evaluation failed.');
+    } finally {
+      setGrading(false);
+    }
+  }
+
+  async function handleScoreAllRecordings() {
+    const pendingTasks = tasks.filter((t) => Boolean(recordedTakes[t.id]) && !sessionEvals[t.id]);
+    if (!pendingTasks.length) return;
+    setGrading(true);
+    setErrorMsg('');
+    try {
+      const nextSessionEvals = { ...sessionEvals };
+      for (const t of pendingTasks) {
+        const take = recordedTakes[t.id];
+        const res = await clientApi.evaluateSpeaking({
+          taskId: t.id,
+          audioBase64: take.base64,
+          mimeType: take.mimeType,
+          durationSec: take.durationSec,
+          rmsDb: take.rmsDb,
+          silenceRatio: take.silenceRatio,
+          clippingDetected: take.clippingDetected,
+          isFullMock: mode === 'mock',
+        });
+        nextSessionEvals[t.id] = res.evaluation;
+      }
+      setSessionEvals(nextSessionEvals);
+      if (activeTask && nextSessionEvals[activeTask.id]) {
+        setEvaluation(nextSessionEvals[activeTask.id]);
+      }
+      if (mode === 'mini' || mode === 'mock') {
+        const evalArr = Object.values(nextSessionEvals);
+        const scaledScore = rubricToScaled200(
+          evalArr.map((ev) => ({
+            rubricScore: ev.stage2.finalRubricScore,
+            maxRubricScore: ev.stage2.maxRubricScore,
+            weight: getSpeakingTaskWeight(ev.questionNumber),
+          }))
+        );
+        const rawScore = Number(
+          evalArr.reduce((acc, ev) => acc + ev.stage2.finalRubricScore, 0).toFixed(2)
+        );
+        const maxRawScore = tasks.reduce((acc, t) => acc + t.maxRubricScore, 0) || 33;
+        await Promise.all([
+          clientApi
+            .submitSpeakingAttempt({ mode, testNumber, scaledScore, rawScore, maxRawScore })
+            .catch(() => {}),
+          clientApi
+            .saveCheckpoint(sessionKey, {
+              moduleKind: 'speaking',
+              label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Mini'} (${evalArr.length}/${tasks.length} graded • ${scaledScore}/200)`,
+              state: {
+                routeMeta: { mode, testNumber, qNum: activeTask?.questionNumber || 1 },
+                qNum: activeTask?.questionNumber || 1,
+                sessionEvals: nextSessionEvals,
+                recordedTakes,
+              },
+            })
+            .catch(() => {}),
+        ]);
+      }
+      onAttemptSaved();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Batch speaking evaluation failed.');
     } finally {
       setGrading(false);
     }
@@ -441,6 +544,7 @@ export default function SpeakingSimulator({
             await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
             setActiveCheckpointData(null);
             setSessionEvals({});
+            setRecordedTakes({});
             setEvaluation(null);
             setTaskIdx(0);
           }
@@ -465,27 +569,48 @@ export default function SpeakingSimulator({
       )
     : null;
 
+  const ungradedTakeCount = tasks.filter(
+    (t) => Boolean(recordedTakes[t.id]) && !sessionEvals[t.id]
+  ).length;
+
   return (
     <div className="max-w-3xl mx-auto space-y-5">
-      {mode !== 'practice' && completedEvals.length > 0 && (
+      {mode !== 'practice' && (completedEvals.length > 0 || ungradedTakeCount > 0) && (
         <div className="ios-card p-4 bg-[#007AFF]/[0.06] border-[#007AFF]/25 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs sm:text-sm font-semibold">
             {mode === 'mini' ? 'Speaking 5-Task Mini-Test' : 'Full 11-Task Speaking Mock'}:{' '}
             <strong>
               {completedEvals.length}/{tasks.length} tasks graded
-            </strong>{' '}
-            • Running Composite Score:{' '}
-            <strong className="text-[#007AFF] tabular-nums">{compositeScore200}/200</strong>
+            </strong>
+            {compositeScore200 !== null && (
+              <>
+                {' '}
+                • Running Composite Score:{' '}
+                <strong className="text-[#007AFF] tabular-nums">{compositeScore200}/200</strong>
+              </>
+            )}
           </div>
-          {taskIdx + 1 < tasks.length && (
-            <button
-              type="button"
-              onClick={() => navigateToTask(taskIdx + 1)}
-              className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
-            >
-              Next Task →
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {ungradedTakeCount > 0 && (
+              <button
+                type="button"
+                disabled={grading}
+                onClick={handleScoreAllRecordings}
+                className="ios-btn-secondary text-xs px-3 py-1.5 min-h-[34px]"
+              >
+                {grading ? 'Grading...' : `Score All Recordings (${ungradedTakeCount})`}
+              </button>
+            )}
+            {taskIdx + 1 < tasks.length && (
+              <button
+                type="button"
+                onClick={() => navigateToTask(taskIdx + 1)}
+                className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
+              >
+                Next Task →
+              </button>
+            )}
+          </div>
         </div>
       )}
       {/* Header & Task Picker */}
@@ -523,17 +648,26 @@ export default function SpeakingSimulator({
               type="button"
               onClick={() => {
                 navigateToTask(idx);
-                clientApi
-                  .saveCheckpoint(sessionKey, {
-                    moduleKind: 'speaking',
-                    label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Studio'} (Up to Q${t.questionNumber}/11)`,
-                    state: { routeMeta: { mode, testNumber, qNum: t.questionNumber }, qNum: t.questionNumber },
-                  })
-                  .catch(() => {});
+                if (mode !== 'practice') {
+                  clientApi
+                    .saveCheckpoint(sessionKey, {
+                      moduleKind: 'speaking',
+                      label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Mini'} (Up to Q${t.questionNumber})`,
+                      state: {
+                        routeMeta: { mode, testNumber, qNum: t.questionNumber },
+                        qNum: t.questionNumber,
+                        sessionEvals,
+                        recordedTakes,
+                      },
+                    })
+                    .catch(() => {});
+                }
               }}
               className={`w-7 h-7 rounded-lg text-xs font-bold tabular-nums transition ${
                 idx === taskIdx
                   ? 'bg-[#007AFF] text-white'
+                  : sessionEvals[t.id] || recordedTakes[t.id]
+                  ? 'bg-[#34C759]/20 text-[#34C759]'
                   : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-slate-600 dark:text-slate-300'
               }`}
             >
