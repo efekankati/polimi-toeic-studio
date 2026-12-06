@@ -40,6 +40,10 @@ export interface TestAttemptSummary {
   lastTakenAt: string;
   listeningScaled?: number | null;
   readingScaled?: number | null;
+  lrScore?: number | null;
+  speakingScore?: number | null;
+  writingScore?: number | null;
+  tengScore?: number | null;
   passed?: boolean;
 }
 

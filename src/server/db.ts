@@ -402,6 +402,10 @@ export interface TestAttemptSummary {
   lastTakenAt: string;
   listeningScaled?: number | null;
   readingScaled?: number | null;
+  lrScore?: number | null;
+  speakingScore?: number | null;
+  writingScore?: number | null;
+  tengScore?: number | null;
   passed?: boolean;
 }
 
@@ -426,7 +430,7 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
     const key = String(r.part_key);
     const latest = db
       .prepare(
-        'SELECT scaled_score, raw_score, listening_scaled, reading_scaled FROM exam_attempts WHERE part_key = ? ORDER BY created_at DESC LIMIT 1'
+        'SELECT scaled_score, raw_score, listening_scaled, reading_scaled, metadata_json FROM exam_attempts WHERE part_key = ? ORDER BY created_at DESC LIMIT 1'
       )
       .get(key) as Record<string, unknown> | undefined;
 
@@ -446,6 +450,15 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
       ? Number(latest?.raw_score ?? 0)
       : Number(latest?.scaled_score ?? 0);
 
+    let meta: Record<string, unknown> = {};
+    if (typeof latest?.metadata_json === 'string' && latest.metadata_json) {
+      try {
+        meta = JSON.parse(latest.metadata_json) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+    }
+
     summaries[key] = {
       partKey: key,
       attemptsCount: Number(r.attempts_count || 0),
@@ -455,6 +468,10 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
       lastTakenAt: String(r.last_taken_at || ''),
       listeningScaled: latest?.listening_scaled != null ? Number(latest.listening_scaled) : null,
       readingScaled: latest?.reading_scaled != null ? Number(latest.reading_scaled) : null,
+      lrScore: meta.lrScore !== undefined ? Number(meta.lrScore) : null,
+      speakingScore: meta.speakingScore !== undefined ? Number(meta.speakingScore) : null,
+      writingScore: meta.writingScore !== undefined ? Number(meta.writingScore) : null,
+      tengScore: meta.tengScore !== undefined ? Number(meta.tengScore) : null,
       passed: isTeng
         ? bestScore >= 24
         : isComplete

@@ -22,11 +22,12 @@ import {
   getWritingTaskWeight,
   rubricToScaled200,
 } from '../../../shared/etsScoring';
+import { resolvePolimiTargets } from '../../../shared/polimiPresets';
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import { preloadAudioBatch } from '../../utils/safariAudio';
 import TestBriefingCard from '../common/TestBriefingCard';
 import LrSimulator from '../lr/LrSimulator';
-import SpeakingSimulator from '../speaking/SpeakingSimulator';
+import SpeakingSimulator, { type SavedSpeakingTake } from '../speaking/SpeakingSimulator';
 import WritingSimulator from '../writing/WritingSimulator';
 import TengSprintSimulator from '../teng/TengSprintSimulator';
 
@@ -80,6 +81,19 @@ export default function CompleteExamSimulator({
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [finishStatus, setFinishStatus] = useState('');
+  const [liveSectionScores, setLiveSectionScores] = useState<{
+    listeningScaled: number | null;
+    readingScaled: number | null;
+    speakingScore: number | null;
+    writingScore: number | null;
+    tengScore: number | null;
+  }>({
+    listeningScaled: null,
+    readingScaled: null,
+    speakingScore: null,
+    writingScore: null,
+    tengScore: null,
+  });
   const [completedReport, setCompletedReport] = useState<{
     combinedScaled: number;
     lrScore: number;
@@ -91,6 +105,45 @@ export default function CompleteExamSimulator({
   } | null>(null);
 
   const partKey = isMini30 ? `FULL_MINI30_TEST_${testNumber}` : `FULL_COMPLETE_TEST_${testNumber}`;
+  const polimiTargets = resolvePolimiTargets(
+    settings.polimiPreset,
+    settings.customLrTarget,
+    settings.customSwTarget
+  );
+
+  async function refreshLiveSectionBadges() {
+    const spkKey = isMini30 ? `SPK_MINI_TEST_${testNumber}` : `SPK_MOCK_TEST_${testNumber}`;
+    const wrtKey = isMini30 ? `WRT_MINI_TEST_${testNumber}` : `WRT_MOCK_TEST_${testNumber}`;
+    if (isMini30) {
+      const [lSum, rSum, sSum, wSum] = await Promise.all([
+        clientApi.getAttemptSummary(`LR_LISTEN_MINI10_TEST_${testNumber}`).catch(() => ({ summary: null })),
+        clientApi.getAttemptSummary(`LR_READ_MINI10_TEST_${testNumber}`).catch(() => ({ summary: null })),
+        clientApi.getAttemptSummary(spkKey).catch(() => ({ summary: null })),
+        clientApi.getAttemptSummary(wrtKey).catch(() => ({ summary: null })),
+      ]);
+      setLiveSectionScores({
+        listeningScaled: lSum.summary ? lSum.summary.listeningScaled ?? lSum.summary.lastScore : null,
+        readingScaled: rSum.summary ? rSum.summary.readingScaled ?? rSum.summary.lastScore : null,
+        speakingScore: sSum.summary ? sSum.summary.lastScore : null,
+        writingScore: wSum.summary ? wSum.summary.lastScore : null,
+        tengScore: null,
+      });
+    } else {
+      const [lrSum, sSum, wSum, tSum] = await Promise.all([
+        clientApi.getAttemptSummary(`LR_MOCK_TEST_${testNumber}`).catch(() => ({ summary: null })),
+        clientApi.getAttemptSummary(spkKey).catch(() => ({ summary: null })),
+        clientApi.getAttemptSummary(wrtKey).catch(() => ({ summary: null })),
+        clientApi.getAttemptSummary(`TENG_TEST_${testNumber}`).catch(() => ({ summary: null })),
+      ]);
+      setLiveSectionScores({
+        listeningScaled: lrSum.summary?.listeningScaled ?? null,
+        readingScaled: lrSum.summary?.readingScaled ?? null,
+        speakingScore: sSum.summary ? sSum.summary.lastScore : null,
+        writingScore: wSum.summary ? wSum.summary.lastScore : null,
+        tengScore: tSum.summary ? tSum.summary.lastScore : null,
+      });
+    }
+  }
 
   useEffect(() => {
     clientApi
@@ -99,6 +152,8 @@ export default function CompleteExamSimulator({
         if (res.summary) setPastSummary(res.summary);
       })
       .catch(() => {});
+    refreshLiveSectionBadges();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partKey]);
 
   // Preload Listening + Speaking audio right on the 4-Skills Briefing page so Q1 starts with 0ms wait!
@@ -213,12 +268,50 @@ export default function CompleteExamSimulator({
     const spkSummaryKey = isMini30 ? `SPK_MINI_TEST_${testNumber}` : `SPK_MOCK_TEST_${testNumber}`;
     const spkSessionKey = `speaking_${spkMode}_t${testNumber}`;
 
-    const [sumRes, cpRes] = await Promise.all([
+    const [sumRes, cpRes, bankRes] = await Promise.all([
       clientApi.getAttemptSummary(spkSummaryKey).catch(() => ({ summary: null })),
       clientApi.getCheckpoint(spkSessionKey).catch(() => ({ checkpoint: null })),
+      clientApi.getSpeakingBank(testNumber, spkMode).catch(() => ({ tasks: [] })),
     ]);
 
-    const cpEvals = (cpRes.checkpoint?.state?.sessionEvals as Record<string, MultiAgentEvaluation>) || {};
+    const cpState = cpRes.checkpoint?.state as Record<string, unknown> | undefined;
+    const cpEvals: Record<string, MultiAgentEvaluation> = {
+      ...((cpState?.sessionEvals as Record<string, MultiAgentEvaluation>) || {}),
+    };
+    const recordedTakes = (cpState?.recordedTakes as Record<string, SavedSpeakingTake>) || {};
+    const rawTasks = bankRes.tasks || [];
+    const taskList =
+      spkMode === 'mini'
+        ? rawTasks.filter((t) => [1, 3, 6, 9, 11].includes(t.questionNumber))
+        : rawTasks;
+
+    // Auto-grade any recorded Speaking takes the candidate didn't manually click "Score" on!
+    const ungradedTakes = taskList.filter((t) => Boolean(recordedTakes[t.id]) && !cpEvals[t.id]);
+    if (ungradedTakes.length > 0 && settings.hasApiKey) {
+      for (let i = 0; i < ungradedTakes.length; i++) {
+        const t = ungradedTakes[i];
+        const take = recordedTakes[t.id];
+        setFinishStatus(
+          `Grading remaining Speaking recording ${i + 1} of ${ungradedTakes.length} (Q${t.questionNumber})...`
+        );
+        try {
+          const res = await clientApi.evaluateSpeaking({
+            taskId: t.id,
+            audioBase64: take.base64,
+            mimeType: take.mimeType,
+            durationSec: take.durationSec,
+            rmsDb: take.rmsDb,
+            silenceRatio: take.silenceRatio,
+            clippingDetected: take.clippingDetected,
+            isFullMock: spkMode === 'mock',
+          });
+          cpEvals[t.id] = res.evaluation;
+        } catch {
+          // continue
+        }
+      }
+    }
+
     const evalArr = Object.values(cpEvals);
     if (evalArr.length > 0) {
       const computed = rubricToScaled200(
@@ -231,15 +324,26 @@ export default function CompleteExamSimulator({
       const rawScore = Number(
         evalArr.reduce((acc, ev) => acc + ev.stage2.finalRubricScore, 0).toFixed(2)
       );
-      await clientApi
-        .submitSpeakingAttempt({
-          mode: spkMode,
-          testNumber,
-          scaledScore: computed,
-          rawScore,
-          maxRawScore: isMini30 ? 17 : 35,
-        })
-        .catch(() => {});
+      await Promise.all([
+        clientApi
+          .submitSpeakingAttempt({
+            mode: spkMode,
+            testNumber,
+            scaledScore: computed,
+            rawScore,
+            maxRawScore: isMini30 ? 17 : 35,
+          })
+          .catch(() => {}),
+        cpState
+          ? clientApi
+              .saveCheckpoint(spkSessionKey, {
+                moduleKind: 'speaking',
+                label: `TOEIC Speaking ${spkMode === 'mock' ? 'Mock' : 'Mini'} (${evalArr.length}/${taskList.length} graded • ${computed}/200)`,
+                state: { ...cpState, sessionEvals: cpEvals, recordedTakes },
+              })
+              .catch(() => {})
+          : Promise.resolve(),
+      ]);
       return computed;
     }
 
@@ -250,9 +354,6 @@ export default function CompleteExamSimulator({
     const wrtMode = isMini30 ? 'mini' : 'mock';
     const wrtSummaryKey = isMini30 ? `WRT_MINI_TEST_${testNumber}` : `WRT_MOCK_TEST_${testNumber}`;
     const wrtSessionKey = `writing_${wrtMode}_t${testNumber}`;
-
-    // Wait briefly so any unmount checkpoint flush from WritingSimulator lands first
-    await new Promise((r) => setTimeout(r, 150));
 
     const [sumRes, cpRes, bankRes] = await Promise.all([
       clientApi.getAttemptSummary(wrtSummaryKey).catch(() => ({ summary: null })),
@@ -272,7 +373,6 @@ export default function CompleteExamSimulator({
         ? rawTasks.filter((t) => [1, 6, 8].includes(t.questionNumber))
         : rawTasks;
 
-    // Auto-grade any non-empty written drafts the candidate forgot to click "Verify & Score" on!
     const ungradedTasks = taskList.filter((t) => {
       const text = (drafts[t.id] || '').trim();
       const wc = text ? text.split(/\s+/).length : 0;
@@ -293,7 +393,7 @@ export default function CompleteExamSimulator({
           });
           evaluations[t.id] = res.evaluation;
         } catch {
-          // Keep going if one draft fails Stage 0 or network
+          // continue
         }
       }
     }
@@ -326,10 +426,7 @@ export default function CompleteExamSimulator({
               .saveCheckpoint(wrtSessionKey, {
                 moduleKind: 'writing',
                 label: `TOEIC Writing ${wrtMode === 'mock' ? 'Mock' : 'Mini'} (${evalArr.length}/${taskList.length} graded • ${computed}/200)`,
-                state: {
-                  ...cpState,
-                  evaluations,
-                },
+                state: { ...cpState, evaluations },
               })
               .catch(() => {})
           : Promise.resolve(),
@@ -340,11 +437,40 @@ export default function CompleteExamSimulator({
     return sumRes.summary?.lastScore || 0;
   }
 
+  async function finalizeTengScore(): Promise<number> {
+    if (isMini30) return 0;
+    const tengSessionKey = `teng_test_${testNumber}`;
+    const [cpRes, sumRes] = await Promise.all([
+      clientApi.getCheckpoint(tengSessionKey).catch(() => ({ checkpoint: null })),
+      clientApi.getAttemptSummary(`TENG_TEST_${testNumber}`).catch(() => ({ summary: null })),
+    ]);
+
+    const cpAnswers = (cpRes.checkpoint?.state?.answers as Record<string, number>) || {};
+    if (Object.keys(cpAnswers).length > 0) {
+      const bank = await clientApi.getTengBank(testNumber).catch(() => ({ questions: [] }));
+      const qs = bank.questions || [];
+      if (qs.length > 0) {
+        const rawCorrect = qs.reduce(
+          (acc, q) => acc + (cpAnswers[q.id] === q.correctIndex ? 1 : 0),
+          0
+        );
+        await clientApi.submitTengAttempt(rawCorrect, qs.length, testNumber).catch(() => {});
+        await clientApi.deleteCheckpoint(tengSessionKey).catch(() => {});
+        return rawCorrect;
+      }
+    }
+
+    return sumRes.summary?.lastScore || 0;
+  }
+
   async function handleFinishCompleteExam() {
     if (finishing) return;
     setFinishing(true);
-    setFinishStatus('Aggregating Listening, Reading, Speaking & Writing scores...');
+    setFinishStatus('Finalizing Listening, Reading, Speaking & Writing scores separately...');
     try {
+      // Allow any unmount checkpoint flush from the active simulator to complete first
+      await new Promise((r) => setTimeout(r, 180));
+
       let listeningScaled = 0;
       let readingScaled = 0;
       let lrScore = 0;
@@ -390,15 +516,11 @@ export default function CompleteExamSimulator({
             : fullLrRes.totalScaled;
       }
 
-      const [speakingScore, writingScore, tengSum] = await Promise.all([
+      const [speakingScore, writingScore, tengScore] = await Promise.all([
         finalizeSpeakingScore(),
         finalizeWritingScore(),
-        isMini30
-          ? Promise.resolve({ summary: null })
-          : clientApi.getAttemptSummary(`TENG_TEST_${testNumber}`).catch(() => ({ summary: null })),
+        finalizeTengScore(),
       ]);
-
-      const tengScore = tengSum.summary?.lastScore || 0;
 
       const res = await clientApi.submitCompleteAttempt({
         testNumber,
@@ -427,66 +549,48 @@ export default function CompleteExamSimulator({
     }
   }
 
-  if (inBriefing) {
-    return (
-      <TestBriefingCard
-        title={
-          isMini30
-            ? `4-Skills Mini-Test (30m) • Test ${testNumber}`
-            : `Complete 4-Skills Exam • Test ${testNumber}`
-        }
-        categoryLabel={
-          isMini30
-            ? 'Balanced 30-Minute 4-Skills Simulation (L + R + S + W)'
-            : 'Full Exam Suite (Every Category Included)'
-        }
-        testNumber={testNumber}
-        partKey={partKey}
-        durationMinutes={isMini30 ? 30 : 215}
-        questionCount={isMini30 ? 28 : 249}
-        benchmarkTarget={{
-          label: 'Polimi Complete Target',
-          scoreRequirement: isMini30 ? '1095 / 1390 Proj.' : '1095 / 1390 + 24/30',
-        }}
-        partsOverview={
-          isMini30
-            ? [
-                { name: '1. Listening (Parts 1–4)', detail: '10 Questions • 6 Minutes' },
-                { name: '2. Reading (Parts 5–7)', detail: '10 Questions • 6 Minutes' },
-                { name: '3. Speaking (5 Core Tasks)', detail: 'Read, Picture, Q&A, Schedule, Opinion • 8m' },
-                { name: '4. Writing (3 Core Tasks)', detail: 'Picture Sentence, Email, Opinion Essay • 10m' },
-              ]
-            : [
-                { name: '1. Listening & Reading', detail: '200 Questions • 120 Minutes (10–990)' },
-                { name: '2. Speaking', detail: '11 Tasks (Q1–Q11) • ~20 Minutes (0–200)' },
-                { name: '3. Writing', detail: '8 Tasks (Q1–Q8) • 60 Minutes (0–200)' },
-                { name: '4. Polimi TENG Sprint', detail: '30 Questions • 15 Minutes (OFA ≥ 24/30)' },
-              ]
-        }
-        instructions={
-          isMini30
-            ? [
-                'Balanced 30-minute sprint covering Listening, Reading, Speaking, and Writing in one session.',
-                'Each section saves its progress independently; tap Next Section in the top bar anytime.',
-                'Tap Finish 4-Skills Mini at the end to automatically tally Listening + Reading + Speaking + Writing (/1390).',
-              ]
-            : [
-                'Includes all 4 Polimi & ETS exam categories in a single unified test edition.',
-                'Each section saves its progress independently so you can take breaks between sections.',
-                'Tap Start Test below when you are ready to begin Section 1 (Listening & Reading).',
-              ]
-        }
-        summary={pastSummary}
-        onStart={() => setInBriefing(false)}
-        onBack={onBack}
-      />
-    );
+  function handleChildAttemptSaved() {
+    refreshLiveSectionBadges();
+    onAttemptSaved();
   }
 
   if (completedReport) {
     const swTotal = completedReport.speakingScore + completedReport.writingScore;
+    const lrPassed = completedReport.lrScore >= polimiTargets.lrTarget;
+    const swPassed = swTotal >= polimiTargets.swTarget;
+    const skillCards = [
+      {
+        label: '1. Listening',
+        score: completedReport.listeningScaled,
+        max: 495,
+        target: Math.round(polimiTargets.lrTarget / 2),
+        color: '#007AFF',
+      },
+      {
+        label: '2. Reading',
+        score: completedReport.readingScaled,
+        max: 495,
+        target: Math.floor(polimiTargets.lrTarget / 2),
+        color: '#34C759',
+      },
+      {
+        label: '3. Speaking',
+        score: completedReport.speakingScore,
+        max: 200,
+        target: polimiTargets.speakingHalfBenchmark,
+        color: '#FF2D55',
+      },
+      {
+        label: '4. Writing',
+        score: completedReport.writingScore,
+        max: 200,
+        target: polimiTargets.writingHalfBenchmark,
+        color: '#5856D6',
+      },
+    ];
+
     return (
-      <div className="max-w-2xl mx-auto ios-card p-6 sm:p-8 space-y-6 animate-fade-in">
+      <div className="max-w-3xl mx-auto ios-card p-6 sm:p-8 space-y-6 animate-fade-in">
         <div className="text-center space-y-2">
           <div className="w-14 h-14 rounded-2xl bg-[#34C759]/15 text-[#34C759] flex items-center justify-center mx-auto">
             <Award className="w-8 h-8" />
@@ -497,57 +601,218 @@ export default function CompleteExamSimulator({
               : `Complete 4-Skills Exam • Test ${testNumber}`}
           </div>
           <h2 className="text-2xl font-extrabold">
-            {isMini30 ? '4-Skills Mini Completed' : 'Full Exam Suite Completed'}
+            {isMini30 ? '4-Skills Mini Score Report' : 'Complete 4-Skills Score Report'}
           </h2>
-          <div className="text-4xl font-black text-[#007AFF] tabular-nums">
+          <div className="text-4xl sm:text-5xl font-black text-[#007AFF] tabular-nums">
             {completedReport.combinedScaled}{' '}
-            <span className="text-base font-semibold text-slate-400">/ 1390</span>
+            <span className="text-lg font-semibold text-slate-400">/ 1390</span>
           </div>
           <div className="text-xs font-semibold text-slate-500 tabular-nums">
-            L&amp;R Subtotal: <strong>{completedReport.lrScore}/990</strong> (Polimi ≥ 785) • S&amp;W Subtotal:{' '}
-            <strong>{swTotal}/400</strong> (Polimi ≥ 310)
+            Listening ({completedReport.listeningScaled}) + Reading ({completedReport.readingScaled}) + Speaking (
+            {completedReport.speakingScore}) + Writing ({completedReport.writingScore}) ={' '}
+            <strong className="text-slate-900 dark:text-white">
+              {completedReport.combinedScaled} / 1390
+            </strong>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
-            <div className="text-[11px] font-bold text-slate-500">Listening</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">
-              {completedReport.listeningScaled}/495
-            </div>
+        {/* 4 SEPARATE INDIVIDUAL SKILL CARDS */}
+        <div className="space-y-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Individual Skill Breakdown (4 Separate Scores)
           </div>
-          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
-            <div className="text-[11px] font-bold text-slate-500">Reading</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">
-              {completedReport.readingScaled}/495
-            </div>
-          </div>
-          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
-            <div className="text-[11px] font-bold text-slate-500">Speaking</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">
-              {completedReport.speakingScore}/200
-            </div>
-          </div>
-          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
-            <div className="text-[11px] font-bold text-slate-500">Writing</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">
-              {completedReport.writingScore}/200
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {skillCards.map((sk) => {
+              const pct = Math.min(100, Math.round((sk.score / sk.max) * 100));
+              const met = sk.score >= sk.target;
+              return (
+                <div
+                  key={sk.label}
+                  className="p-4 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E] space-y-2 border border-black/5 dark:border-white/5"
+                >
+                  <div className="text-xs font-bold text-slate-500">{sk.label}</div>
+                  <div className="text-2xl font-black tabular-nums" style={{ color: sk.color }}>
+                    {sk.score}
+                    <span className="text-xs font-semibold text-slate-400">/{sk.max}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{ width: `${pct}%`, backgroundColor: sk.color }}
+                    />
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                    {met ? '✓ ' : ''}Benchmark ≥ {sk.target}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {!isMini30 && (
-          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E] flex items-center justify-between text-xs sm:text-sm font-bold">
-            <span className="text-slate-500">Polimi TENG Sprint (OFA ≥ 24/30)</span>
-            <span className="tabular-nums">{completedReport.tengScore}/30</span>
+        {/* 2 OFFICIAL ETS CERTIFICATE SUBTOTALS (+ TENG ON FULL EXAM) */}
+        <div className={`grid gap-3 ${isMini30 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+          <div className="p-4 rounded-2xl bg-[#007AFF]/[0.07] border border-[#007AFF]/20 space-y-1">
+            <div className="text-[11px] font-bold uppercase text-[#007AFF]">
+              ETS Listening &amp; Reading Subtotal
+            </div>
+            <div className="text-xl font-extrabold tabular-nums">
+              {completedReport.lrScore} <span className="text-xs font-semibold text-slate-400">/ 990</span>
+            </div>
+            <div className="text-[11px] text-slate-500 tabular-nums">
+              L ({completedReport.listeningScaled}) + R ({completedReport.readingScaled}) •{' '}
+              <span className={lrPassed ? 'text-[#34C759] font-bold' : ''}>
+                Polimi ≥ {polimiTargets.lrTarget}
+              </span>
+            </div>
           </div>
-        )}
+
+          <div className="p-4 rounded-2xl bg-[#34C759]/[0.08] border border-[#34C759]/25 space-y-1">
+            <div className="text-[11px] font-bold uppercase text-[#248A3D] dark:text-[#30D158]">
+              ETS Speaking &amp; Writing Subtotal
+            </div>
+            <div className="text-xl font-extrabold tabular-nums">
+              {swTotal} <span className="text-xs font-semibold text-slate-400">/ 400</span>
+            </div>
+            <div className="text-[11px] text-slate-500 tabular-nums">
+              S ({completedReport.speakingScore}) + W ({completedReport.writingScore}) •{' '}
+              <span className={swPassed ? 'text-[#34C759] font-bold' : ''}>
+                Polimi ≥ {polimiTargets.swTarget}
+              </span>
+            </div>
+          </div>
+
+          {!isMini30 && (
+            <div className="p-4 rounded-2xl bg-[#FF9500]/[0.08] border border-[#FF9500]/25 space-y-1">
+              <div className="text-[11px] font-bold uppercase text-[#FF9500]">
+                5. Polimi TENG Sprint
+              </div>
+              <div className="text-xl font-extrabold tabular-nums">
+                {completedReport.tengScore}{' '}
+                <span className="text-xs font-semibold text-slate-400">/ 30</span>
+              </div>
+              <div className="text-[11px] text-slate-500 tabular-nums">
+                {completedReport.tengScore >= 24 ? '✓ OFA Exemption Met' : 'OFA Pass ≥ 24/30'}
+              </div>
+            </div>
+          )}
+        </div>
 
         <button type="button" onClick={onBack} className="ios-btn-primary w-full">
           Return to Tests &amp; Mocks
         </button>
       </div>
     );
+  }
+
+  if (inBriefing) {
+    return (
+      <div className="space-y-3">
+        {pastSummary && pastSummary.attemptsCount > 0 && (
+          <div className="max-w-2xl mx-auto flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                const l = pastSummary.listeningScaled ?? 0;
+                const r = pastSummary.readingScaled ?? 0;
+                const lr = pastSummary.lrScore ?? l + r;
+                const s = pastSummary.speakingScore ?? 0;
+                const w = pastSummary.writingScore ?? 0;
+                const t = pastSummary.tengScore ?? 0;
+                setCompletedReport({
+                  combinedScaled: pastSummary.lastScore || lr + s + w,
+                  lrScore: lr,
+                  listeningScaled: l,
+                  readingScaled: r,
+                  speakingScore: s,
+                  writingScore: w,
+                  tengScore: t,
+                });
+              }}
+              className="ios-btn-secondary text-xs px-3.5 py-1.5"
+            >
+              View Last Separate Score Report
+            </button>
+          </div>
+        )}
+        <TestBriefingCard
+          title={
+            isMini30
+              ? `4-Skills Mini-Test (30m) • Test ${testNumber}`
+              : `Complete 4-Skills Exam • Test ${testNumber}`
+          }
+          categoryLabel={
+            isMini30
+              ? 'Balanced 30-Minute 4-Skills Simulation (L + R + S + W)'
+              : 'Full Exam Suite (Every Category Included)'
+          }
+          testNumber={testNumber}
+          partKey={partKey}
+          durationMinutes={isMini30 ? 30 : 215}
+          questionCount={isMini30 ? 28 : 249}
+          benchmarkTarget={{
+            label: 'Polimi Complete Target',
+            scoreRequirement: isMini30 ? '1095 / 1390 Proj.' : '1095 / 1390 + 24/30',
+          }}
+          partsOverview={
+            isMini30
+              ? [
+                  { name: '1. Listening (Parts 1–4)', detail: '10 Questions • 6 Minutes (0–495)' },
+                  { name: '2. Reading (Parts 5–7)', detail: '10 Questions • 6 Minutes (0–495)' },
+                  { name: '3. Speaking (5 Core Tasks)', detail: 'Read, Picture, Q&A, Schedule, Opinion • 8m (0–200)' },
+                  { name: '4. Writing (3 Core Tasks)', detail: 'Picture Sentence, Email, Opinion Essay • 10m (0–200)' },
+                ]
+              : [
+                  { name: '1. Listening & Reading', detail: '200 Questions • 120 Minutes (L /495 + R /495)' },
+                  { name: '2. Speaking', detail: '11 Tasks (Q1–Q11) • ~20 Minutes (0–200)' },
+                  { name: '3. Writing', detail: '8 Tasks (Q1–Q8) • 60 Minutes (0–200)' },
+                  { name: '4. Polimi TENG Sprint', detail: '30 Questions • 15 Minutes (OFA ≥ 24/30)' },
+                ]
+          }
+          instructions={
+            isMini30
+              ? [
+                  'Balanced 30-minute sprint covering Listening, Reading, Speaking, and Writing in one session.',
+                  'Each section saves its progress independently; tap Next Section in the top bar anytime.',
+                  'Tap Finish 4-Skills Mini at the end to view Listening, Reading, Speaking, and Writing separately plus your /1390 total.',
+                ]
+              : [
+                  'Includes all 4 Polimi & ETS exam categories in a single unified test edition.',
+                  'Each section saves its progress independently so you can take breaks between sections.',
+                  'Tap Finish Complete Exam at the end to view Listening, Reading, Speaking, Writing, and TENG separately.',
+                ]
+          }
+          summary={pastSummary}
+          onStart={() => setInBriefing(false)}
+          onBack={onBack}
+        />
+      </div>
+    );
+  }
+
+  function getSectionBadge(secId: SectionId): string | null {
+    if (secId === 'listening' && liveSectionScores.listeningScaled != null) {
+      return `${liveSectionScores.listeningScaled}/495`;
+    }
+    if (secId === 'reading' && liveSectionScores.readingScaled != null) {
+      return `${liveSectionScores.readingScaled}/495`;
+    }
+    if (
+      secId === 'lr' &&
+      (liveSectionScores.listeningScaled != null || liveSectionScores.readingScaled != null)
+    ) {
+      return `L:${liveSectionScores.listeningScaled ?? 0} R:${liveSectionScores.readingScaled ?? 0}`;
+    }
+    if (secId === 'speaking' && liveSectionScores.speakingScore != null) {
+      return `${liveSectionScores.speakingScore}/200`;
+    }
+    if (secId === 'writing' && liveSectionScores.writingScore != null) {
+      return `${liveSectionScores.writingScore}/200`;
+    }
+    if (secId === 'teng' && liveSectionScores.tengScore != null) {
+      return `${liveSectionScores.tengScore}/30`;
+    }
+    return null;
   }
 
   return (
@@ -567,11 +832,12 @@ export default function CompleteExamSimulator({
           </span>
         </div>
 
-        {/* 4 Category Switcher */}
+        {/* 4 Category Switcher with Live Separate Score Pills */}
         <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-[#767680]/12 dark:bg-[#2C2C2E]">
           {sections.map((sec) => {
             const Icon = sec.icon;
             const active = activeSection === sec.id;
+            const badge = getSectionBadge(sec.id);
             return (
               <button
                 key={sec.id}
@@ -586,6 +852,11 @@ export default function CompleteExamSimulator({
                 <Icon className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{sec.label}</span>
                 <span className="sm:hidden">{sec.short}</span>
+                {badge && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158] text-[10px] tabular-nums">
+                    {badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -641,7 +912,7 @@ export default function CompleteExamSimulator({
         </div>
       )}
 
-      {/* Active Category Simulator (starts immediately at Q1 with skipBriefing=true) */}
+      {/* Active Category Simulator */}
       {activeSection === 'listening' ? (
         <LrSimulator
           key={`mini30-listen-${testNumber}`}
@@ -655,7 +926,7 @@ export default function CompleteExamSimulator({
           }}
           hasApiKey={settings.hasApiKey}
           onBack={() => setActiveSection('reading')}
-          onAttemptSaved={onAttemptSaved}
+          onAttemptSaved={handleChildAttemptSaved}
         />
       ) : activeSection === 'reading' ? (
         <LrSimulator
@@ -670,7 +941,7 @@ export default function CompleteExamSimulator({
           }}
           hasApiKey={settings.hasApiKey}
           onBack={() => setActiveSection('speaking')}
-          onAttemptSaved={onAttemptSaved}
+          onAttemptSaved={handleChildAttemptSaved}
         />
       ) : activeSection === 'lr' ? (
         <LrSimulator
@@ -685,7 +956,7 @@ export default function CompleteExamSimulator({
           }}
           hasApiKey={settings.hasApiKey}
           onBack={() => setActiveSection('speaking')}
-          onAttemptSaved={onAttemptSaved}
+          onAttemptSaved={handleChildAttemptSaved}
         />
       ) : activeSection === 'speaking' ? (
         <SpeakingSimulator
@@ -695,7 +966,7 @@ export default function CompleteExamSimulator({
           skipBriefing={true}
           settings={settings}
           onBack={() => setActiveSection('writing')}
-          onAttemptSaved={onAttemptSaved}
+          onAttemptSaved={handleChildAttemptSaved}
         />
       ) : activeSection === 'writing' ? (
         <WritingSimulator
@@ -705,7 +976,7 @@ export default function CompleteExamSimulator({
           skipBriefing={true}
           settings={settings}
           onBack={() => (isMini30 ? handleFinishCompleteExam() : setActiveSection('teng'))}
-          onAttemptSaved={onAttemptSaved}
+          onAttemptSaved={handleChildAttemptSaved}
         />
       ) : (
         <TengSprintSimulator
@@ -713,7 +984,7 @@ export default function CompleteExamSimulator({
           testNumber={testNumber}
           skipBriefing={true}
           onBack={handleFinishCompleteExam}
-          onAttemptSaved={onAttemptSaved}
+          onAttemptSaved={handleChildAttemptSaved}
         />
       )}
     </div>

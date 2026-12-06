@@ -688,25 +688,43 @@ export default function LrSimulator({
       {submittedResult && (
         <div ref={resultsRef} className="space-y-4">
           <div className="ios-card p-5 sm:p-6 bg-gradient-to-r from-[#007AFF]/10 via-transparent to-[#34C759]/10 flex flex-wrap items-center justify-between gap-6">
-            <div className="space-y-1.5">
+            <div className="space-y-2.5">
               <div className="text-xs font-bold uppercase text-slate-500">
-                ETS Scaled Score Estimate
+                {submittedResult.listeningScaled != null && submittedResult.readingScaled == null
+                  ? 'ETS Listening Section Score'
+                  : submittedResult.readingScaled != null && submittedResult.listeningScaled == null
+                  ? 'ETS Reading Section Score'
+                  : 'ETS Listening & Reading Score'}
               </div>
               <div className="text-3xl sm:text-4xl font-extrabold tabular-nums">
-                {submittedResult.totalScaled}{' '}
-                <span className="text-base font-semibold text-slate-400">/ 990</span>
+                {submittedResult.listeningScaled != null && submittedResult.readingScaled == null ? (
+                  <>
+                    {submittedResult.listeningScaled}{' '}
+                    <span className="text-base font-semibold text-slate-400">/ 495</span>
+                  </>
+                ) : submittedResult.readingScaled != null && submittedResult.listeningScaled == null ? (
+                  <>
+                    {submittedResult.readingScaled}{' '}
+                    <span className="text-base font-semibold text-slate-400">/ 495</span>
+                  </>
+                ) : (
+                  <>
+                    {submittedResult.totalScaled}{' '}
+                    <span className="text-base font-semibold text-slate-400">/ 990</span>
+                  </>
+                )}
               </div>
-              <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums space-x-3">
+              <div className="flex flex-wrap gap-2 pt-0.5 text-xs tabular-nums">
                 {submittedResult.listeningScaled != null && (
-                  <span>
-                    Listening: <strong>{submittedResult.listeningScaled}/495</strong> (
-                    {submittedResult.listeningCorrect}/{submittedResult.listeningTotal})
+                  <span className="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-[#1C1C1E] border border-black/5 dark:border-white/10 font-semibold">
+                    Listening: <strong className="text-[#007AFF]">{submittedResult.listeningScaled}/495</strong> (
+                    {submittedResult.listeningCorrect}/{submittedResult.listeningTotal} raw)
                   </span>
                 )}
                 {submittedResult.readingScaled != null && (
-                  <span>
-                    Reading: <strong>{submittedResult.readingScaled}/495</strong> (
-                    {submittedResult.readingCorrect}/{submittedResult.readingTotal})
+                  <span className="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-[#1C1C1E] border border-black/5 dark:border-white/10 font-semibold">
+                    Reading: <strong className="text-[#34C759]">{submittedResult.readingScaled}/495</strong> (
+                    {submittedResult.readingCorrect}/{submittedResult.readingTotal} raw)
                   </span>
                 )}
               </div>
