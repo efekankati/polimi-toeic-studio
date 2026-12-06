@@ -4,6 +4,8 @@ import type {
   LRStimulusGroup,
   SpeakingTaskSpec,
   WritingTaskSpec,
+  WritingQ8Ideas,
+  WritingQ8Mode,
   TengQuestion,
   MultiAgentEvaluation,
   SrsMistakeCard,
@@ -239,10 +241,21 @@ export const clientApi = {
       body: JSON.stringify(payload),
     }),
 
-  evaluateWriting: (payload: { taskId: string; text: string; isFullMock?: boolean }) =>
+  evaluateWriting: (payload: {
+    taskId: string;
+    text: string;
+    isFullMock?: boolean;
+    writingMode?: WritingQ8Mode;
+  }) =>
     apiFetch<{ ok: boolean; evaluation: MultiAgentEvaluation }>('/api/evaluate/writing', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  getWritingIdeas: (taskId: string) =>
+    apiFetch<{ ok: boolean; ideas: WritingQ8Ideas }>('/api/writing/ideas', {
+      method: 'POST',
+      body: JSON.stringify({ taskId }),
     }),
 
   synthesizeTts: (script: string, accent: ToeicAccent = 'US') =>

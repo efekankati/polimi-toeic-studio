@@ -9,6 +9,8 @@ import type {
   MultiAgentEvaluation,
   StageTelemetry,
   ThinkingLevelSetting,
+  WritingQ8Ideas,
+  WritingQ8Mode,
 } from '../../shared/types';
 import {
   getSpeakingTaskWeight,
@@ -20,10 +22,13 @@ import {
   getPublicSettings,
   getCachedEvaluation,
   saveCachedEvaluation,
+  getCachedWritingIdeas,
+  saveCachedWritingIdeas,
   recordExamAttempt,
   recordPartAccuracy,
   upsertSrsMistake,
 } from '../../server/db';
+import { getBuiltInFallbackQ8Ideas } from '../../server/banks/writingPacks';
 import { EXAMINER_STATIC_SYSTEM_PROMPT } from './prompts/examinerPrompt';
 import { AUDITOR_STATIC_SYSTEM_PROMPT } from './prompts/auditorPrompt';
 import { ITALIAN_COACH_STATIC_SYSTEM_PROMPT } from './prompts/italianCoachPrompt';
@@ -31,6 +36,7 @@ import {
   STAGE1_EXAMINER_SCHEMA,
   STAGE2_AUDITOR_SCHEMA,
   STAGE3_COACH_SCHEMA,
+  WRITING_Q8_IDEAS_SCHEMA,
 } from './schemas';
 import {
   runSpeakingStage0Preflight,
@@ -383,12 +389,21 @@ export async function evaluateWritingSubmission(params: {
   task: WritingTaskSpec;
   text: string;
   isFullMock?: boolean;
+  writingMode?: WritingQ8Mode;
 }): Promise<MultiAgentEvaluation> {
+  const effectiveWritingMode: WritingQ8Mode | undefined =
+    params.task.questionNumber === 8
+      ? params.isFullMock
+        ? 'free300'
+        : params.writingMode || 'free300'
+      : undefined;
+
   // STAGE 0: Zero-Cost Deterministic Pre-Flight Validator
   const stage0 = runWritingStage0Preflight({
     text: params.text,
     questionNumber: params.task.questionNumber,
     mandatoryWords: params.task.mandatoryWords,
+    writingMode: effectiveWritingMode,
   });
 
   if (!stage0.passedPreflight) {
@@ -415,13 +430,18 @@ export async function evaluateWritingSubmission(params: {
     ],
     c: [settings.coachModel, settings.coachThinking],
     m: Boolean(params.isFullMock),
+    wm: effectiveWritingMode || 'std',
   });
   const sha256Key = sha256Hex(`wrt:${params.task.id}:${textHash}:${modelSig}`);
 
   const cached = getCachedEvaluation(sha256Key);
   if (cached) return cached;
 
-  const taskContext = formatTaskContext(params.task);
+  const effectiveTask: WritingTaskSpec =
+    effectiveWritingMode === 'warmup150'
+      ? { ...params.task, allocatedMinutes: 10, targetMinWords: 150 }
+      : params.task;
+  const taskContext = formatTaskContext(effectiveTask);
   const telemetry: StageTelemetry[] = [];
 
   // STAGE 1: Primary ETS Examiner
@@ -573,7 +593,9 @@ export async function evaluateWritingSubmission(params: {
     thinkingLevel: settings.coachThinking,
     timeoutMs: 15_000,
     systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
-    contents: `MODALITY: WRITING (TOEIC Writing Q${params.task.questionNumber} — ${params.task.category})\nCANDIDATE_TEXT (QUOTE ONLY VERBATIM SUBSTRINGS FROM THIS BLOCK FOR whatYouUsed — DO NOT INVENT OR QUOTE UNUSED WORDS):\n"""\n${params.text.trim()}\n"""\nVERIFIED_RUBRIC_SCORE: ${
+    contents: `MODALITY: WRITING (TOEIC Writing Q${params.task.questionNumber} — ${params.task.category})\nSTAGE_0_FACTS: ${JSON.stringify(
+      stage0
+    )}\nCANDIDATE_TEXT (QUOTE ONLY VERBATIM SUBSTRINGS FROM THIS BLOCK FOR whatYouUsed — DO NOT INVENT OR QUOTE UNUSED WORDS):\n"""\n${params.text.trim()}\n"""\nVERIFIED_RUBRIC_SCORE: ${
       finalStage2.finalRubricScore
     }/${params.task.maxRubricScore}\nVERIFIED_WRITING_ERRORS: ${JSON.stringify(
       finalStage2.verifiedErrors
@@ -672,5 +694,50 @@ function persistEvaluationSideEffects(evaluation: MultiAgentEvaluation): void {
       explanationIt: trap.ruleIt,
       explanationEn: trap.ruleEn,
     });
+  }
+}
+
+export async function getOrGenerateWritingQ8Ideas(task: WritingTaskSpec): Promise<WritingQ8Ideas> {
+  // 1. Check permanent SQLite cache first ($0 instant hit)
+  const cached = getCachedWritingIdeas(task.id);
+  if (cached) return cached;
+
+  const sideA = task.ideaSideLabels?.agree || 'Agree (Side A)';
+  const sideB = task.ideaSideLabels?.disagree || 'Disagree (Side B)';
+
+  try {
+    // 2. Single ultra-cheap text-only call to gemini-3.5-flash-lite (minimal thinking, ~180 output tokens)
+    const res = await runStructuredAgentCall<Omit<WritingQ8Ideas, 'taskId'>>({
+      purpose: `Writing Q8 Ideas (${task.id})`,
+      stage: 'q8_idea_helper',
+      model: 'gemini-3.5-flash-lite',
+      thinkingLevel: 'minimal',
+      maxOutputTokens: 280,
+      timeoutMs: 12_000,
+      temperature: 0.3,
+      systemInstruction:
+        'You generate ultra-concise, easy-to-argue B2 TOEIC Opinion Essay brainstorming ideas for Italian university students. Keep every reason <= 14 words, every example <= 18 words, and every Italian gloss <= 10 words.',
+      contents: `PROMPT: "${task.promptText}"\nSIDE_A_LABEL: "${sideA}"\nSIDE_B_LABEL: "${sideB}"\nReturn 2 simple Side A reasons + 1-line example + brief IT gloss, and 2 simple Side B reasons + 1-line example + brief IT gloss.`,
+      responseSchema: WRITING_Q8_IDEAS_SCHEMA,
+    });
+
+    const ideas: WritingQ8Ideas = {
+      taskId: task.id,
+      agreeLabel: res.data.agreeLabel || sideA,
+      disagreeLabel: res.data.disagreeLabel || sideB,
+      agree: (res.data.agree || []).slice(0, 2),
+      disagree: (res.data.disagree || []).slice(0, 2),
+      fromCache: false,
+    };
+
+    // 3. Save permanently to SQLite + Supabase so it is never billed twice
+    saveCachedWritingIdeas(ideas);
+    return ideas;
+  } catch (err: unknown) {
+    const e = err as Error & { code?: string };
+    if (e.code === 'MISSING_API_KEY') {
+      return getBuiltInFallbackQ8Ideas(task);
+    }
+    throw err;
   }
 }

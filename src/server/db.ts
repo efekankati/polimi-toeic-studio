@@ -10,6 +10,7 @@ import type {
   TengQuestion,
   MultiAgentEvaluation,
   SrsMistakeCard,
+  WritingQ8Ideas,
 } from '../shared/types';
 import {
   SEED_LR_GROUPS,
@@ -147,6 +148,12 @@ export function initDatabase(): void {
       model_name TEXT NOT NULL,
       accent TEXT NOT NULL,
       byte_size INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS writing_ideas_cache (
+      task_id TEXT PRIMARY KEY,
+      ideas_json TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -747,6 +754,60 @@ export function saveCachedEvaluation(evaluation: MultiAgentEvaluation): void {
   );
 }
 
+export function getCachedWritingIdeas(taskId: string): WritingQ8Ideas | null {
+  const row = db
+    .prepare('SELECT ideas_json FROM writing_ideas_cache WHERE task_id = ?')
+    .get(taskId) as { ideas_json: string } | undefined;
+
+  const fallbackRow = !row
+    ? (db
+        .prepare('SELECT evaluation_json FROM ai_eval_cache WHERE sha256_key = ?')
+        .get(`q8_ideas:${taskId}`) as { evaluation_json: string } | undefined)
+    : undefined;
+
+  const rawJson = row?.ideas_json || fallbackRow?.evaluation_json;
+  if (!rawJson) return null;
+
+  logTokenTelemetry({
+    purpose: 'writing_q8_ideas_cache_hit',
+    stage: 'ideas_cache',
+    modelName: 'sqlite-cache',
+    thinkingLevel: 'minimal',
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    thinkingTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    cacheHit: 1,
+  });
+
+  const parsed = JSON.parse(rawJson) as WritingQ8Ideas;
+  return { ...parsed, taskId, fromCache: true };
+}
+
+export function saveCachedWritingIdeas(ideas: WritingQ8Ideas): void {
+  const payload = JSON.stringify({ ...ideas, fromCache: false });
+  const createdAt = new Date().toISOString();
+  db.prepare(`
+    INSERT OR REPLACE INTO writing_ideas_cache (task_id, ideas_json, created_at)
+    VALUES (?, ?, ?)
+  `).run(ideas.taskId, payload, createdAt);
+
+  syncUpsert(
+    'toeic_ai_eval_cache',
+    {
+      sha256_key: `q8_ideas:${ideas.taskId}`,
+      task_id: ideas.taskId,
+      modality: 'q8_ideas',
+      question_number: 8,
+      evaluation_json: payload,
+      hit_count: 1,
+      created_at: createdAt,
+    },
+    'sha256_key'
+  );
+}
+
 export function logTokenTelemetry(entry: {
   purpose: string;
   stage: string;
@@ -1036,7 +1097,7 @@ export function resetAllProgress(): { backupPath: string } {
       DELETE FROM part_accuracy_stats;
       DELETE FROM srs_mistakes;
       DELETE FROM session_checkpoints;
-      DELETE FROM ai_eval_cache WHERE modality != 'tts';
+      DELETE FROM ai_eval_cache WHERE modality NOT IN ('tts', 'q8_ideas');
     `);
     db.prepare(
       `INSERT INTO kv_settings (key, value_json) VALUES ('progressResetEpoch', ?)

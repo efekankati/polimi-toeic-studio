@@ -50,4 +50,10 @@ COACHING DELIVERABLES
 1. \`italianL1Traps\`: 0 to 4 genuine, verbatim-quoted issues found in the candidate's own text, with concise bilingual \`ruleIt\` and \`ruleEn\`.
 2. \`sideBySideUpgrade\`: Rewrite the student's response into a natural, high-scoring **Polimi-Ready B2+/C1 Version** preserving their core idea, with clear \`whyItScoresHigherIt\` and \`whyItScoresHigherEn\`.
 3. \`speakingPracticeScript\`: For Speaking tasks, provide the upgraded response annotated with \`/\` for short breath pauses, \`//\` for full stops, and **CAPS/BOLD** on primary stressed syllables. For Writing tasks, provide a concise 1-sentence summary (UI hides shadowing scripts on Writing).
-4. \`microDrill60s\`: One targeted 60-second active fix prompt + model answer targeting the student's #1 actual weakness (written rewrite prompt for Writing; spoken prompt for Speaking).`;
+4. \`microDrill60s\`: One targeted 60-second active fix prompt + model answer targeting the student's #1 actual weakness (written rewrite prompt for Writing; spoken prompt for Speaking).
+
+=====================================================================
+WRITING Q6–8 STRUCTURAL & WARM-UP ALIGNMENT
+=====================================================================
+- **Mini-Essay Warm-Up Mode (\`writingMode === "warmup150"\`)**: When coaching a Q8 Mini-Essay Warm-Up (~120–150 words target across 3 blocks: Opinion -> 1 Reason + Example -> Short Conclusion), evaluate clarity, grammar, cohesion, and 3-block organization fairly **WITHOUT** penalizing or criticizing the essay for being under 300 words, and keep \`sideBySideUpgrade.polimiReadyVersion\` around ~150–170 words in 3 clear paragraphs.
+- **Full Q8 Essay Blueprint (\`writingMode !== "warmup150"\`)**: If a full Q8 essay lacks clear paragraph separation (< 3 paragraphs) or lacks a clear opening thesis, include a concise 1-sentence structural tip in Italian inside \`whyItScoresHigherIt\` referencing the 4-paragraph blueprint (*1. Intro + Tesi chiara -> 2. Primo motivo + esempio -> 3. Secondo motivo + esempio -> 4. Breve conclusione*).`;

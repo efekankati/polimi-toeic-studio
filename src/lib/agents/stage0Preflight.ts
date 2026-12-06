@@ -1,4 +1,4 @@
-import type { Stage0Facts, TargetWordValidation } from '../../shared/types';
+import type { Stage0Facts, TargetWordValidation, WritingQ8Mode } from '../../shared/types';
 
 // Common irregular English word-family stems for TOEIC Writing Q1-5 target word check
 const IRREGULAR_FORMS: Record<string, string[]> = {
@@ -179,12 +179,14 @@ export function runSpeakingStage0Preflight(params: {
 
 /**
  * Stage 0 — Zero-Cost Deterministic Pre-Flight Validator for Writing
- * Computes exact word/paragraph/sentence counts & checks mandatory Q1–5 target words/inflections.
+ * Computes exact word/paragraph/sentence counts, checks mandatory Q1–5 target words/inflections,
+ * and runs deterministic structure & transition checks on Q8 Opinion Essays (150w Warm-Up vs 300w Full).
  */
 export function runWritingStage0Preflight(params: {
   text: string;
   questionNumber: number;
   mandatoryWords?: [string, string];
+  writingMode?: WritingQ8Mode;
 }): Stage0Facts {
   const raw = (params.text || '').trim();
   const words = raw ? raw.split(/\s+/).filter(Boolean) : [];
@@ -197,6 +199,7 @@ export function runWritingStage0Preflight(params: {
       wordCount,
       paragraphCount: 0,
       sentenceCount: 0,
+      writingMode: params.writingMode,
       blockedReason:
         'Submission contains fewer than 2 words. API call blocked at Stage 0 ($0 spent). Write your response before grading.',
     };
@@ -220,6 +223,84 @@ export function runWritingStage0Preflight(params: {
       matchesTargetWordOrInflection(raw, params.mandatoryWords[1]),
     ];
     allMandatoryWordsPresent = targetWordsValidation.every((v) => v.matched);
+  }
+
+  // Deterministic zero-token structure check for Q8 Opinion Essays
+  if (params.questionNumber === 8) {
+    const activeMode: WritingQ8Mode = params.writingMode || 'free300';
+    const isWarmup = activeMode === 'warmup150';
+    const expectedMinWords = isWarmup ? 150 : 300;
+    const minAcceptableWords = isWarmup ? 120 : 300;
+    const expectedParagraphs = isWarmup ? 3 : 4;
+
+    const hasIntroThesis =
+      /\b(in my opinion|i (strongly |firmly )?(believe|think|agree|disagree|support|prefer|recommend)|from my perspective|in my view|personally)\b/i.test(
+        raw
+      );
+    const hasBodyConnectors =
+      /\b(first(ly| of all)?|the main reason|one (key |major |important )?reason|in addition|additionally|furthermore|moreover|second(ly)?|another (important |key )?(reason|advantage|benefit|factor)|on the other hand|however|while some people)\b/i.test(
+        raw
+      );
+    const hasExampleMarker =
+      /\b(for example|for instance|in my experience|such as|specifically|a clear example|to illustrate)\b/i.test(
+        raw
+      );
+    const hasConclusionMarker =
+      /\b(in conclusion|to sum up|overall|all in all|to conclude|ultimately|for these reasons)\b/i.test(
+        raw
+      );
+
+    const structureTips: string[] = [];
+    if (paragraphs.length < expectedParagraphs) {
+      structureTips.push(
+        `Tip: Split your essay into ${expectedParagraphs} clear paragraphs (leave a blank line between paragraphs) before submitting.`
+      );
+    }
+    if (!hasIntroThesis) {
+      structureTips.push(
+        `Tip: State your clear opinion in the opening paragraph (e.g., "In my opinion, ..." or "I strongly believe that ...").`
+      );
+    }
+    if (!isWarmup && !hasBodyConnectors) {
+      structureTips.push(
+        `Tip: Guide the examiner with clear paragraph connectors (e.g., "First of all, ..." and "In addition, ...").`
+      );
+    }
+    if (!hasExampleMarker) {
+      structureTips.push(
+        `Tip: Back up your reason with 1 concrete example (e.g., "For example, ..." or "In my experience, ...").`
+      );
+    }
+    if (!hasConclusionMarker) {
+      structureTips.push(
+        `Tip: End with a short conclusion restating your stance (e.g., "In conclusion, ...").`
+      );
+    }
+    if (wordCount < minAcceptableWords) {
+      structureTips.push(
+        isWarmup
+          ? `Tip: Aim for ~120–150 words across your 3 warm-up blocks (currently ${wordCount} words).`
+          : `Tip: Aim for 300+ words across 4 paragraphs for full ETS Q8 credit (currently ${wordCount} words).`
+      );
+    }
+
+    return {
+      modality: 'writing',
+      passedPreflight: true,
+      wordCount,
+      paragraphCount: paragraphs.length,
+      sentenceCount: sentences.length,
+      writingMode: activeMode,
+      expectedMinWords,
+      expectedParagraphs,
+      structureCheck: {
+        hasIntroThesis,
+        hasBodyConnectors,
+        hasExampleMarker,
+        hasConclusionMarker,
+      },
+      structureTips,
+    };
   }
 
   return {

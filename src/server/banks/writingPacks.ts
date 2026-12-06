@@ -1,6 +1,19 @@
-import type { WritingTaskSpec } from '../../shared/types';
+import type { WritingQ8Ideas, WritingTaskSpec } from '../../shared/types';
 import { SEED_WRITING_TASKS } from '../seedBank';
 import { ALL_SVG_SCENES } from './svgScenes';
+
+const ESSAY_SIDE_LABELS: Array<{ agree: string; disagree: string }> = [
+  { agree: 'Side A — Hybrid / Remote Schedule', disagree: 'Side B — Full-Time In-Office' },
+  { agree: 'Agree — Promote & Train Current Staff', disagree: 'Disagree — Hire External Managers' },
+  { agree: 'Side A — Mandatory Internships First', disagree: 'Side B — Faster Academic Coursework' },
+  { agree: 'Side A — Individual Achievements', disagree: 'Side B — Overall Team Success' },
+  { agree: 'Agree — Paperless Cloud Offices', disagree: 'Disagree — Keep Physical Key Contracts' },
+  { agree: 'Agree — In-Person Trips Still Essential', disagree: 'Disagree — Video Calls Are Enough' },
+  { agree: 'Recommend — Take a Gap Year', disagree: 'Recommend — Start Master’s Immediately' },
+  { agree: 'Agree — Open-Plan Offices', disagree: 'Disagree — Private Offices / Cubicles' },
+  { agree: 'Agree — Use AI Customer Chatbots', disagree: 'Disagree — Keep Human Representatives' },
+  { agree: 'Side A — Large Multinational', disagree: 'Side B — Small Agile Startup' },
+];
 
 const ESSAY_PROMPTS = [
   'Some companies require employees to work in the office five days a week, while others allow them to work remotely or on a hybrid schedule. Which working arrangement do you think is better for overall productivity and employee satisfaction? Support your opinion with specific reasons and examples.',
@@ -486,6 +499,7 @@ export function getWritingTasksForTest(testNum: number, mode?: string): WritingT
       maxRubricScore: 5,
       targetMinWords: 300,
       promptText: essayPrompt,
+      ideaSideLabels: ESSAY_SIDE_LABELS[(t - 1) % ESSAY_SIDE_LABELS.length],
     },
   ];
 }
@@ -612,6 +626,43 @@ export function getWritingPracticeTasks(): WritingTaskSpec[] {
       targetMinWords: 300,
       promptText:
         'Many universities now offer recorded online lectures alongside traditional in-person classes. Do you think mandatory in-person attendance improves student learning, or should students be free to study remotely using recorded lectures? Support your opinion with specific reasons and examples.',
+      ideaSideLabels: {
+        agree: 'Side A — Mandatory In-Person Classes',
+        disagree: 'Side B — Freedom to Use Recorded Lectures',
+      },
     },
   ];
+}
+
+export function getBuiltInFallbackQ8Ideas(task: WritingTaskSpec): WritingQ8Ideas {
+  return {
+    taskId: task.id,
+    agreeLabel: task.ideaSideLabels?.agree || 'Agree (Side A)',
+    disagreeLabel: task.ideaSideLabels?.disagree || 'Disagree (Side B)',
+    agree: [
+      {
+        reasonEn: 'It improves direct communication, focus, and daily accountability.',
+        exampleEn: 'For example, university project teams resolve technical doubts in minutes when meeting face to face.',
+        glossIt: 'Migliora comunicazione diretta, concentrazione e responsabilità quotidiana.',
+      },
+      {
+        reasonEn: 'It builds stronger long-term professional skills and teamwork habits.',
+        exampleEn: 'In my experience, regular structured routines help students and employees meet deadlines reliably.',
+        glossIt: 'Rafforza il lavoro di squadra e il rispetto costante delle scadenze.',
+      },
+    ],
+    disagree: [
+      {
+        reasonEn: 'Greater flexibility saves commuting time and adapts to individual schedules.',
+        exampleEn: 'For example, students who commute an hour each way can replay complex lectures at their own pace.',
+        glossIt: 'Più flessibilità: fa risparmiare tempo sui trasporti e rispetta i ritmi personali.',
+      },
+      {
+        reasonEn: 'Modern digital tools already allow efficient collaboration and measurable results.',
+        exampleEn: 'For instance, shared cloud platforms let teams track deliverables clearly from anywhere.',
+        glossIt: 'Gli strumenti digitali permettono già di collaborare in modo chiaro ed efficace.',
+      },
+    ],
+    fromCache: true,
+  };
 }
