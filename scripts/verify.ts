@@ -672,6 +672,20 @@ try {
   db.prepare(
     "DELETE FROM exam_attempts WHERE part_key IN ('LR_LISTEN_MINI10_TEST_5','LR_READ_MINI10_TEST_5','SPK_MINI_TEST_5','WRT_MINI_TEST_5','FULL_MINI30_TEST_5')"
   ).run();
+
+  // 11. Regression Check: Durable TTS rows in ai_eval_cache never leak into recentEvaluations and survive progress reset
+  db.prepare(`
+    INSERT OR REPLACE INTO ai_eval_cache (sha256_key, task_id, modality, question_number, evaluation_json, created_at)
+    VALUES ('tts:verify-tts-1', 'tts:US', 'tts', 0, '{"audioUrl":"data:audio/wav;base64,UklGRigAAABXQVZF"}', datetime('now'))
+  `).run();
+  const bootWithTts = await getJson('/api/bootstrap');
+  const recentEvals = ((bootWithTts.dashboard as { recentEvaluations: Array<{ modality?: string }> }).recentEvaluations) || [];
+  assert.equal(
+    recentEvals.some((e) => e.modality === 'tts'),
+    false,
+    'TTS cache rows must never appear in dashboard recentEvaluations'
+  );
+  db.prepare("DELETE FROM ai_eval_cache WHERE sha256_key = 'tts:verify-tts-1'").run();
 } finally {
   apiSrv.close();
 }

@@ -14,7 +14,13 @@ import {
 } from 'lucide-react';
 import type { LRPart, LRStimulusGroup, LRQuestionItem } from '../../../shared/types';
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
-import { playPromptOrScript, stopAllSpeech, unlockSafariAudio } from '../../utils/safariAudio';
+import {
+  playPromptOrScript,
+  preloadAudioBatch,
+  preloadTtsAudio,
+  stopAllSpeech,
+  unlockSafariAudio,
+} from '../../utils/safariAudio';
 import TestBriefingCard from '../common/TestBriefingCard';
 import ResultBreakdownChart from '../common/ResultBreakdownChart';
 
@@ -99,6 +105,10 @@ export default function LrSimulator({
   const [generatingDrill, setGeneratingDrill] = useState(false);
   const [ttsLoadingId, setTtsLoadingId] = useState<string | null>(null);
   const [customAudioUrls, setCustomAudioUrls] = useState<Record<string, string>>({});
+  const [audioPreloadProgress, setAudioPreloadProgress] = useState<{
+    ready: number;
+    total: number;
+  } | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [hydrated, setHydrated] = useState(false);
   const [inBriefing, setInBriefing] = useState(!config.skipBriefing);
@@ -206,6 +216,54 @@ export default function LrSimulator({
     return () => stopAllSpeech();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
+
+  // Eagerly preload Listening HD audio in background as soon as groups arrive (even on Briefing screen!)
+  useEffect(() => {
+    if (!hasApiKey || submittedResult || !groups.length) {
+      setAudioPreloadProgress(null);
+      return;
+    }
+    const listeningGroups = groups.filter((g) => g.section === 'listening' && g.audioScript);
+    if (listeningGroups.length === 0) {
+      setAudioPreloadProgress(null);
+      return;
+    }
+
+    // On Briefing of a huge 200-Q Full Mock, warm the first 5 groups; once started (or on any Listening/Mini test), preload ALL!
+    const isFullMockBriefing = inBriefing && config.mode === 'mock' && listeningGroups.length > 25;
+    const pivot = Math.max(
+      0,
+      listeningGroups.findIndex((g) => g.id === groups[groupIdx]?.id)
+    );
+    const ordered = isFullMockBriefing
+      ? listeningGroups.slice(0, 5)
+      : [...listeningGroups.slice(pivot), ...listeningGroups.slice(0, pivot)];
+
+    const abortCtrl = new AbortController();
+    preloadAudioBatch(
+      ordered.map((g) => ({
+        id: g.id,
+        script: g.audioScript!,
+        accent: g.accent || 'US',
+        existingUrl: customAudioUrls[g.id] || g.ttsAudioUrl,
+      })),
+      {
+        concurrency: 3,
+        signal: abortCtrl.signal,
+        onItemReady: (id, audioUrl) => {
+          setCustomAudioUrls((prev) => (prev[id] === audioUrl ? prev : { ...prev, [id]: audioUrl }));
+        },
+        onProgress: (ready, total) => {
+          setAudioPreloadProgress({ ready, total });
+        },
+      }
+    ).catch(() => {});
+
+    return () => {
+      abortCtrl.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, inBriefing, hasApiKey, submittedResult, config.mode]);
 
   useEffect(() => {
     const pKey = resolveLrPartKey(config);
@@ -355,14 +413,23 @@ export default function LrSimulator({
     setTtsLoadingId(group.id);
     setStatusMsg('');
     try {
-      const res = await clientApi.synthesizeTts(group.audioScript, group.accent || 'US');
-      setCustomAudioUrls((prev) => ({ ...prev, [group.id]: res.audioUrl }));
-      setStatusMsg(res.fromCache ? 'Loaded TTS from disk cache ($0)!' : 'Synthesized & cached TTS to disk!');
-      await playPromptOrScript({
-        audioUrl: res.audioUrl,
+      const pre = await preloadTtsAudio({
         script: group.audioScript,
         accent: group.accent || 'US',
+        existingUrl: customAudioUrls[group.id] || group.ttsAudioUrl,
+        allowNetworkSynthesis: true,
       });
+      if (pre.audioUrl) {
+        setCustomAudioUrls((prev) => ({ ...prev, [group.id]: pre.audioUrl! }));
+        setStatusMsg('HD Audio ready & cached permanently ($0 on retakes)!');
+        await playPromptOrScript({
+          audioUrl: pre.audioUrl,
+          script: group.audioScript,
+          accent: group.accent || 'US',
+        });
+      } else if (pre.error) {
+        setStatusMsg(pre.error);
+      }
     } catch (err: unknown) {
       setStatusMsg(err instanceof Error ? err.message : 'TTS error');
     } finally {
@@ -540,7 +607,28 @@ export default function LrSimulator({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {audioPreloadProgress && audioPreloadProgress.total > 0 && !submittedResult && (
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold tabular-nums inline-flex items-center gap-1 ${
+                audioPreloadProgress.ready >= audioPreloadProgress.total
+                  ? 'bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158]'
+                  : 'bg-[#007AFF]/10 text-[#007AFF]'
+              }`}
+              title="Listening audio is preloaded locally & cached permanently so retakes cost $0"
+            >
+              {audioPreloadProgress.ready >= audioPreloadProgress.total ? (
+                <>⚡ Audio Ready ({audioPreloadProgress.total}/{audioPreloadProgress.total})</>
+              ) : (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>
+                    Preloading Audio ({audioPreloadProgress.ready}/{audioPreloadProgress.total})
+                  </span>
+                </>
+              )}
+            </span>
+          )}
           {config.mode !== 'mock' && !submittedResult && (
             <div className="inline-flex p-0.5 rounded-lg bg-[#767680]/15 dark:bg-[#2C2C2E] text-xs font-semibold">
               <button

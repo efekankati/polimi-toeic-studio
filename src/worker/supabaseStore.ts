@@ -205,7 +205,7 @@ export async function resetAllProgress(env: WorkerEnv): Promise<{ backupPath: st
       sbFetch(env, 'toeic_part_accuracy_stats', { method: 'DELETE', query: 'bucket_key=not.is.null' }),
       sbFetch(env, 'toeic_srs_mistakes', { method: 'DELETE', query: 'dedup_key=not.is.null' }),
       sbFetch(env, 'toeic_session_checkpoints', { method: 'DELETE', query: 'session_key=not.is.null' }),
-      sbFetch(env, 'toeic_ai_eval_cache', { method: 'DELETE', query: 'sha256_key=not.is.null' }),
+      sbFetch(env, 'toeic_ai_eval_cache', { method: 'DELETE', query: 'modality=neq.tts' }),
     ]);
     await sbFetch(env, 'toeic_kv_settings', {
       method: 'POST',
@@ -459,6 +459,66 @@ export async function saveCachedEvaluation(
   });
 }
 
+export async function getCachedTtsAudio(
+  env: WorkerEnv,
+  rawKey: string
+): Promise<string | null> {
+  if (!isSupabaseConfigured(env)) return null;
+  const dbKey = rawKey.startsWith('tts:') ? rawKey : `tts:${rawKey}`;
+  const rows = await sbFetch<Array<{ evaluation_json: string; hit_count: number }>>(
+    env,
+    'toeic_ai_eval_cache',
+    {
+      query: `sha256_key=eq.${encodeURIComponent(dbKey)}&modality=eq.tts&select=evaluation_json,hit_count`,
+    }
+  ).catch(() => []);
+  const row = rows[0];
+  if (!row) return null;
+
+  sbFetch(env, 'toeic_ai_eval_cache', {
+    method: 'PATCH',
+    query: `sha256_key=eq.${encodeURIComponent(dbKey)}`,
+    prefer: 'return=minimal',
+    body: { hit_count: Number(row.hit_count || 0) + 1 },
+  }).catch(() => {});
+
+  try {
+    const parsed = JSON.parse(row.evaluation_json) as { audioUrl?: string };
+    if (parsed?.audioUrl && parsed.audioUrl.startsWith('data:audio/')) {
+      return parsed.audioUrl;
+    }
+  } catch {
+    // ignore malformed row
+  }
+  return null;
+}
+
+export async function saveCachedTtsAudio(
+  env: WorkerEnv,
+  params: { rawKey: string; accent: string; modelName: string; dataUrl: string }
+): Promise<void> {
+  if (!isSupabaseConfigured(env)) return;
+  const dbKey = params.rawKey.startsWith('tts:') ? params.rawKey : `tts:${params.rawKey}`;
+  await sbFetch(env, 'toeic_ai_eval_cache', {
+    method: 'POST',
+    query: 'on_conflict=sha256_key',
+    prefer: 'resolution=merge-duplicates,return=minimal',
+    body: {
+      sha256_key: dbKey,
+      task_id: `tts:${params.accent}`,
+      modality: 'tts',
+      question_number: 0,
+      evaluation_json: JSON.stringify({
+        audioUrl: params.dataUrl,
+        accent: params.accent,
+        modelName: params.modelName,
+      }),
+      hit_count: 1,
+      created_at: new Date().toISOString(),
+    },
+  }).catch(() => {});
+}
+
 export async function logTokenTelemetry(
   env: WorkerEnv,
   entry: {
@@ -684,7 +744,7 @@ export async function getDashboardAndTelemetry(env: WorkerEnv) {
       query: 'select=*&order=created_at.desc&limit=1000',
     }),
     sbFetch<Array<{ evaluation_json: string }>>(env, 'toeic_ai_eval_cache', {
-      query: 'select=evaluation_json&order=created_at.desc&limit=10',
+      query: 'select=evaluation_json&modality=in.(speaking,writing)&order=created_at.desc&limit=10',
     }),
   ]);
 

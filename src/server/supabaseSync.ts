@@ -29,10 +29,10 @@ function buildHeaders(key: string, extra?: Record<string, string>): Record<strin
   return headers;
 }
 
-async function fetchTable<T>(table: string): Promise<T[]> {
+async function fetchTable<T>(table: string, query = 'select=*'): Promise<T[]> {
   const cfg = getSupabaseConfig();
   if (!cfg) return [];
-  const res = await fetch(`${cfg.url}/rest/v1/${table}?select=*`, {
+  const res = await fetch(`${cfg.url}/rest/v1/${table}?${query}`, {
     headers: buildHeaders(cfg.key),
     signal: AbortSignal.timeout(12_000),
   });
@@ -40,6 +40,60 @@ async function fetchTable<T>(table: string): Promise<T[]> {
     throw new Error(`Supabase GET ${table} failed (${res.status}): ${await res.text()}`);
   }
   return (await res.json()) as T[];
+}
+
+export async function fetchCachedTtsFromSupabase(rawKey: string): Promise<string | null> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return null;
+  const dbKey = rawKey.startsWith('tts:') ? rawKey : `tts:${rawKey}`;
+  try {
+    const res = await fetch(
+      `${cfg.url}/rest/v1/toeic_ai_eval_cache?sha256_key=eq.${encodeURIComponent(
+        dbKey
+      )}&modality=eq.tts&select=evaluation_json,hit_count`,
+      {
+        headers: buildHeaders(cfg.key),
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ evaluation_json: string; hit_count: number }>;
+    const row = rows[0];
+    if (!row) return null;
+    const parsed = JSON.parse(row.evaluation_json) as { audioUrl?: string };
+    if (parsed?.audioUrl && parsed.audioUrl.startsWith('data:audio/')) {
+      return parsed.audioUrl;
+    }
+  } catch {
+    // ignore network errors
+  }
+  return null;
+}
+
+export function syncSaveTtsToSupabase(params: {
+  rawKey: string;
+  accent: string;
+  modelName: string;
+  dataUrl: string;
+}): void {
+  const dbKey = params.rawKey.startsWith('tts:') ? params.rawKey : `tts:${params.rawKey}`;
+  syncUpsert(
+    'toeic_ai_eval_cache',
+    {
+      sha256_key: dbKey,
+      task_id: `tts:${params.accent}`,
+      modality: 'tts',
+      question_number: 0,
+      evaluation_json: JSON.stringify({
+        audioUrl: params.dataUrl,
+        accent: params.accent,
+        modelName: params.modelName,
+      }),
+      hit_count: 1,
+      created_at: new Date().toISOString(),
+    },
+    'sha256_key'
+  );
 }
 
 export function syncUpsert(
@@ -94,7 +148,7 @@ export function syncClearAllProgressTables(): void {
   syncDelete('toeic_part_accuracy_stats', 'bucket_key=neq.__none__');
   syncDelete('toeic_srs_mistakes', 'dedup_key=neq.__none__');
   syncDelete('toeic_session_checkpoints', 'session_key=neq.__none__');
-  syncDelete('toeic_ai_eval_cache', 'sha256_key=neq.__none__');
+  syncDelete('toeic_ai_eval_cache', 'modality=neq.tts');
 }
 
 /**
@@ -118,7 +172,7 @@ export async function hydrateSqliteFromSupabase(
         fetchTable<Record<string, unknown>>('toeic_part_accuracy_stats'),
         fetchTable<Record<string, unknown>>('toeic_srs_mistakes'),
         fetchTable<Record<string, unknown>>('toeic_session_checkpoints'),
-        fetchTable<Record<string, unknown>>('toeic_ai_eval_cache'),
+        fetchTable<Record<string, unknown>>('toeic_ai_eval_cache', 'select=*&modality=neq.tts'),
         fetchTable<Record<string, unknown>>('toeic_token_telemetry'),
       ]);
 

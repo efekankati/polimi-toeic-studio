@@ -9,6 +9,10 @@ import {
   logTokenTelemetry,
 } from '../../server/db';
 import {
+  fetchCachedTtsFromSupabase,
+  syncSaveTtsToSupabase,
+} from '../../server/supabaseSync';
+import {
   getGenAiClient,
   sha256Hex,
   estimateCallCostUsd,
@@ -84,6 +88,39 @@ export async function synthesizeOrGetCachedTts(params: {
         cacheHit: 1,
       });
       return { audioUrl: `/storage/tts/${existing.file_name}`, fromCache: true };
+    }
+  }
+
+  // Fallback to permanent Supabase TTS cache (survives container restarts & shares across instances at $0)
+  const remoteDataUrl = await fetchCachedTtsFromSupabase(key);
+  if (remoteDataUrl) {
+    const commaIdx = remoteDataUrl.indexOf(',');
+    if (commaIdx > 0) {
+      const headerPart = remoteDataUrl.slice(0, commaIdx);
+      const b64Part = remoteDataUrl.slice(commaIdx + 1);
+      const ext = headerPart.includes('mpeg') || headerPart.includes('mp3') ? 'mp3' : 'wav';
+      const restoredBuf = Buffer.from(b64Part, 'base64');
+      if (restoredBuf.byteLength > 100) {
+        const fileName = `${key.slice(0, 24)}.${ext}`;
+        fs.writeFileSync(path.join(TTS_DIR, fileName), restoredBuf);
+        db.prepare(`
+          INSERT OR REPLACE INTO tts_cache (sha256_key, file_name, model_name, accent, byte_size)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(key, fileName, modelName, accent, restoredBuf.byteLength);
+        logTokenTelemetry({
+          purpose: 'tts_supabase_cache_hit',
+          stage: 'tts_cache',
+          modelName,
+          thinkingLevel: 'minimal',
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          thinkingTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          cacheHit: 1,
+        });
+        return { audioUrl: `/storage/tts/${fileName}`, fromCache: true };
+      }
     }
   }
 
@@ -188,6 +225,14 @@ export async function synthesizeOrGetCachedTts(params: {
     INSERT OR REPLACE INTO tts_cache (sha256_key, file_name, model_name, accent, byte_size)
     VALUES (?, ?, ?, ?, ?)
   `).run(key, fileName, modelName, accent, finalBuffer.byteLength);
+
+  const mimeOut = ext === 'mp3' ? 'audio/mpeg' : 'audio/wav';
+  syncSaveTtsToSupabase({
+    rawKey: key,
+    accent,
+    modelName,
+    dataUrl: `data:${mimeOut};base64,${finalBuffer.toString('base64')}`,
+  });
 
   logTokenTelemetry({
     purpose: 'tts_synthesis',

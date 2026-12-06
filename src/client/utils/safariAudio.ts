@@ -275,6 +275,211 @@ let activeAudioEl: HTMLAudioElement | null = null;
 let playbackToken = 0;
 let activeAbortController: AbortController | null = null;
 
+// ---------------------------------------------------------------------------
+// Persistent Client-Side TTS Cache (In-Memory Blob URLs + Browser CacheStorage)
+// + Single-Flight Deduplication so preloading & Play never double-bill!
+// ---------------------------------------------------------------------------
+const TTS_BROWSER_CACHE_NAME = 'polimi-toeic-tts-v1';
+const memoryTtsBlobUrlMap = new Map<string, string>();
+const inFlightTtsMap = new Map<string, Promise<string | null>>();
+
+function hashScriptForCacheKey(accent: ToeicAccent, script: string): string {
+  const norm = `${accent || 'US'}|${script.trim()}`;
+  let h1 = 0xdeadbeef ^ norm.length;
+  let h2 = 0x41c6ce57 ^ norm.length;
+  for (let i = 0; i < norm.length; i++) {
+    const ch = norm.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${accent || 'US'}-${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0)
+    .toString(16)
+    .padStart(8, '0')}-${norm.length}`;
+}
+
+async function urlOrDataUriToBlob(audioUrl: string): Promise<Blob | null> {
+  try {
+    if (audioUrl.startsWith('data:')) {
+      const comma = audioUrl.indexOf(',');
+      if (comma < 0) return null;
+      const meta = audioUrl.slice(5, comma);
+      const mime = meta.split(';')[0] || 'audio/wav';
+      const binStr = atob(audioUrl.slice(comma + 1));
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mime });
+    }
+    const res = await fetch(audioUrl);
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
+async function readBrowserTtsCache(cacheKey: string): Promise<string | null> {
+  if (memoryTtsBlobUrlMap.has(cacheKey)) {
+    return memoryTtsBlobUrlMap.get(cacheKey)!;
+  }
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await window.caches.open(TTS_BROWSER_CACHE_NAME);
+    const hit = await cache.match(`https://tts-local.polimi-toeic.internal/${cacheKey}`);
+    if (!hit) return null;
+    const blob = await hit.blob();
+    if (blob.size < 64) return null;
+    const objUrl = URL.createObjectURL(blob);
+    memoryTtsBlobUrlMap.set(cacheKey, objUrl);
+    return objUrl;
+  } catch {
+    return null;
+  }
+}
+
+async function writeBrowserTtsCache(cacheKey: string, rawUrl: string): Promise<string> {
+  if (memoryTtsBlobUrlMap.has(cacheKey)) {
+    return memoryTtsBlobUrlMap.get(cacheKey)!;
+  }
+  if (rawUrl.startsWith('blob:')) {
+    memoryTtsBlobUrlMap.set(cacheKey, rawUrl);
+    return rawUrl;
+  }
+  const blob = await urlOrDataUriToBlob(rawUrl);
+  if (!blob || blob.size < 64) {
+    return rawUrl;
+  }
+  const objUrl = URL.createObjectURL(blob);
+  memoryTtsBlobUrlMap.set(cacheKey, objUrl);
+
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    window.caches
+      .open(TTS_BROWSER_CACHE_NAME)
+      .then((cache) =>
+        cache.put(
+          `https://tts-local.polimi-toeic.internal/${cacheKey}`,
+          new Response(blob, {
+            headers: { 'Content-Type': blob.type || 'audio/wav' },
+          })
+        )
+      )
+      .catch(() => {});
+  }
+  return objUrl;
+}
+
+/**
+ * Resolves or preloads HD TTS audio for `script` + `accent`:
+ * 1) 0ms in-memory Blob URL hit
+ * 2) <5ms persistent Browser CacheStorage hit (0 network bytes, $0 on retakes)
+ * 3) Joins in-flight request if already preloading (prevents duplicate API calls)
+ * 4) Calls `/api/tts` (backed by permanent Supabase TTS cache -> $0 across devices/users)
+ */
+export async function preloadTtsAudio(params: {
+  script: string;
+  accent?: ToeicAccent;
+  existingUrl?: string | null;
+  allowNetworkSynthesis?: boolean;
+}): Promise<{ audioUrl: string | null; error?: string }> {
+  const trimmed = (params.script || '').trim();
+  if (!trimmed) return { audioUrl: params.existingUrl || null };
+  const accent: ToeicAccent = params.accent || 'US';
+  const cacheKey = hashScriptForCacheKey(accent, trimmed);
+
+  const mem = memoryTtsBlobUrlMap.get(cacheKey);
+  if (mem) return { audioUrl: mem };
+
+  if (params.existingUrl) {
+    const cachedObjUrl = await writeBrowserTtsCache(cacheKey, params.existingUrl);
+    return { audioUrl: cachedObjUrl };
+  }
+
+  const localCached = await readBrowserTtsCache(cacheKey);
+  if (localCached) return { audioUrl: localCached };
+
+  if (params.allowNetworkSynthesis === false) {
+    return { audioUrl: null };
+  }
+
+  let inFlight = inFlightTtsMap.get(cacheKey);
+  let lastErr: string | undefined;
+  if (!inFlight) {
+    inFlight = (async () => {
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ script: trimmed, accent }),
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          lastErr = (errBody as { error?: string }).error || `TTS HTTP ${res.status}`;
+          return null;
+        }
+        const data = (await res.json()) as { audioUrl?: string };
+        if (!data.audioUrl) return null;
+        return await writeBrowserTtsCache(cacheKey, data.audioUrl);
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : 'TTS preload failed';
+        return null;
+      } finally {
+        inFlightTtsMap.delete(cacheKey);
+      }
+    })();
+    inFlightTtsMap.set(cacheKey, inFlight);
+  }
+
+  const resolved = await inFlight;
+  return { audioUrl: resolved, error: resolved ? undefined : lastErr };
+}
+
+export async function preloadAudioBatch(
+  items: Array<{
+    id: string;
+    script: string;
+    accent?: ToeicAccent;
+    existingUrl?: string | null;
+  }>,
+  options?: {
+    concurrency?: number;
+    signal?: AbortSignal;
+    onItemReady?: (id: string, audioUrl: string) => void;
+    onProgress?: (ready: number, total: number) => void;
+  }
+): Promise<void> {
+  const valid = items.filter((it) => it.script && it.script.trim().length > 0);
+  const total = valid.length;
+  if (total === 0) return;
+
+  let ready = 0;
+  let cursor = 0;
+  const concurrency = Math.max(1, Math.min(4, options?.concurrency ?? 3));
+  options?.onProgress?.(0, total);
+
+  const worker = async () => {
+    while (cursor < total) {
+      if (options?.signal?.aborted) return;
+      const item = valid[cursor++];
+      const res = await preloadTtsAudio({
+        script: item.script,
+        accent: item.accent || 'US',
+        existingUrl: item.existingUrl,
+      });
+      if (options?.signal?.aborted) return;
+      if (res.audioUrl) {
+        ready++;
+        options?.onItemReady?.(item.id, res.audioUrl);
+        options?.onProgress?.(ready, total);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+}
+
 function speakWithWebSpeech(
   script: string,
   accent: ToeicAccent,
@@ -399,28 +604,17 @@ export async function playPromptOrScript(params: {
 
   let resolvedUrl = params.audioUrl || null;
   let ttsFetchError: string | undefined;
-  if (!resolvedUrl && params.useHdTts && params.script.trim()) {
-    try {
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          script: params.script,
-          accent: params.accent || 'US',
-        }),
-        signal: controller.signal,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { audioUrl?: string };
-        if (data.audioUrl) resolvedUrl = data.audioUrl;
-      } else {
-        const errBody = await res.json().catch(() => ({}));
-        ttsFetchError = (errBody as { error?: string }).error || `TTS HTTP ${res.status}`;
-      }
-    } catch (err) {
-      if ((err as Error)?.name !== 'AbortError') {
-        ttsFetchError = err instanceof Error ? err.message : 'TTS request failed';
-      }
+  if (params.script.trim()) {
+    const pre = await preloadTtsAudio({
+      script: params.script,
+      accent: params.accent || 'US',
+      existingUrl: resolvedUrl,
+      allowNetworkSynthesis: Boolean(params.useHdTts),
+    });
+    if (pre.audioUrl) {
+      resolvedUrl = pre.audioUrl;
+    } else if (pre.error) {
+      ttsFetchError = pre.error;
     }
   }
 
