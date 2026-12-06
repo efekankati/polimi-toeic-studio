@@ -11,6 +11,8 @@ import type {
   StageTelemetry,
   ThinkingLevelSetting,
   ToeicAccent,
+  WritingQ8Ideas,
+  WritingQ8Mode,
   WritingTaskSpec,
 } from '../shared/types';
 import {
@@ -23,11 +25,13 @@ import { EXAMINER_STATIC_SYSTEM_PROMPT } from '../lib/agents/prompts/examinerPro
 import { AUDITOR_STATIC_SYSTEM_PROMPT } from '../lib/agents/prompts/auditorPrompt';
 import { ITALIAN_COACH_STATIC_SYSTEM_PROMPT } from '../lib/agents/prompts/italianCoachPrompt';
 import { GENERATOR_STATIC_SYSTEM_PROMPT } from '../lib/agents/prompts/generatorPrompt';
+import { getBuiltInFallbackQ8Ideas } from '../server/banks/writingPacks';
 import {
   GENERATED_LR_GROUP_SCHEMA,
   STAGE1_EXAMINER_SCHEMA,
   STAGE2_AUDITOR_SCHEMA,
   STAGE3_COACH_SCHEMA,
+  WRITING_Q8_IDEAS_SCHEMA,
 } from '../lib/agents/schemas';
 import {
   runSpeakingStage0Preflight,
@@ -41,6 +45,7 @@ import {
   type WorkerEnv,
   getCachedEvaluation,
   getCachedTtsAudio,
+  getCachedWritingIdeas,
   getEffectiveGeminiApiKey,
   getPublicSettings,
   logTokenTelemetry,
@@ -48,6 +53,7 @@ import {
   recordPartAccuracy,
   saveCachedEvaluation,
   saveCachedTtsAudio,
+  saveCachedWritingIdeas,
   upsertSrsMistake,
 } from './supabaseStore';
 
@@ -140,6 +146,7 @@ async function runStructuredWorkerAgentCall<T>(
     contents: Part[] | string;
     responseSchema: Schema;
     temperature?: number;
+    maxOutputTokens?: number;
     timeoutMs?: number;
     fallbackModel?: string;
   }
@@ -170,6 +177,7 @@ async function runStructuredWorkerAgentCall<T>(
           responseMimeType: 'application/json',
           responseSchema: params.responseSchema,
           temperature: params.temperature ?? 0.2,
+          ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
           thinkingConfig: {
             thinkingLevel: mapThinkingLevel(thinkingLevel),
           },
@@ -628,12 +636,21 @@ export async function evaluateWritingWorker(
     task: WritingTaskSpec;
     text: string;
     isFullMock?: boolean;
+    writingMode?: WritingQ8Mode;
   }
 ): Promise<MultiAgentEvaluation> {
+  const effectiveWritingMode: WritingQ8Mode | undefined =
+    params.task.questionNumber === 8
+      ? params.isFullMock
+        ? 'free300'
+        : params.writingMode || 'free300'
+      : undefined;
+
   const stage0 = runWritingStage0Preflight({
     text: params.text,
     questionNumber: params.task.questionNumber,
     mandatoryWords: params.task.mandatoryWords,
+    writingMode: effectiveWritingMode,
   });
 
   if (!stage0.passedPreflight) {
@@ -660,13 +677,18 @@ export async function evaluateWritingWorker(
     ],
     c: [settings.coachModel, settings.coachThinking],
     m: Boolean(params.isFullMock),
+    wm: effectiveWritingMode || 'std',
   });
   const sha256Key = sha256Hex(`wrt:${params.task.id}:${textHash}:${modelSig}`);
 
   const cached = await getCachedEvaluation(env, sha256Key);
   if (cached) return cached;
 
-  const taskContext = formatTaskContext(params.task);
+  const effectiveTask: WritingTaskSpec =
+    effectiveWritingMode === 'warmup150'
+      ? { ...params.task, allocatedMinutes: 10, targetMinWords: 150 }
+      : params.task;
+  const taskContext = formatTaskContext(effectiveTask);
   const telemetry: StageTelemetry[] = [];
 
   const s1Res = await runStructuredWorkerAgentCall<Stage1ExaminerReport>(env, {
@@ -797,7 +819,9 @@ export async function evaluateWritingWorker(
     thinkingLevel: settings.coachThinking,
     timeoutMs: 15_000,
     systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
-    contents: `MODALITY: WRITING (TOEIC Writing Q${params.task.questionNumber} — ${params.task.category})\nCANDIDATE_TEXT (QUOTE ONLY VERBATIM SUBSTRINGS FROM THIS BLOCK FOR whatYouUsed — DO NOT INVENT OR QUOTE UNUSED WORDS):\n"""\n${params.text.trim()}\n"""\nVERIFIED_RUBRIC_SCORE: ${
+    contents: `MODALITY: WRITING (TOEIC Writing Q${params.task.questionNumber} — ${params.task.category})\nSTAGE_0_FACTS: ${JSON.stringify(
+      stage0
+    )}\nCANDIDATE_TEXT (QUOTE ONLY VERBATIM SUBSTRINGS FROM THIS BLOCK FOR whatYouUsed — DO NOT INVENT OR QUOTE UNUSED WORDS):\n"""\n${params.text.trim()}\n"""\nVERIFIED_RUBRIC_SCORE: ${
       finalStage2.finalRubricScore
     }/${params.task.maxRubricScore}\nVERIFIED_WRITING_ERRORS: ${JSON.stringify(
       finalStage2.verifiedErrors
@@ -1148,4 +1172,49 @@ export async function generateOnDemandLrDrillWorker(
   }
 
   return saved;
+}
+
+export async function getOrGenerateWritingQ8IdeasWorker(
+  env: WorkerEnv,
+  task: WritingTaskSpec
+): Promise<WritingQ8Ideas> {
+  const cached = await getCachedWritingIdeas(env, task.id);
+  if (cached) return cached;
+
+  const sideA = task.ideaSideLabels?.agree || 'Agree (Side A)';
+  const sideB = task.ideaSideLabels?.disagree || 'Disagree (Side B)';
+
+  try {
+    const res = await runStructuredWorkerAgentCall<Omit<WritingQ8Ideas, 'taskId'>>(env, {
+      purpose: `Writing Q8 Ideas (${task.id})`,
+      stage: 'q8_idea_helper',
+      model: 'gemini-3.5-flash-lite',
+      thinkingLevel: 'minimal',
+      maxOutputTokens: 280,
+      timeoutMs: 12_000,
+      temperature: 0.3,
+      systemInstruction:
+        'You generate ultra-concise, easy-to-argue B2 TOEIC Opinion Essay brainstorming ideas for Italian university students. Keep every reason <= 14 words, every example <= 18 words, and every Italian gloss <= 10 words.',
+      contents: `PROMPT: "${task.promptText}"\nSIDE_A_LABEL: "${sideA}"\nSIDE_B_LABEL: "${sideB}"\nReturn 2 simple Side A reasons + 1-line example + brief IT gloss, and 2 simple Side B reasons + 1-line example + brief IT gloss.`,
+      responseSchema: WRITING_Q8_IDEAS_SCHEMA,
+    });
+
+    const ideas: WritingQ8Ideas = {
+      taskId: task.id,
+      agreeLabel: res.data.agreeLabel || sideA,
+      disagreeLabel: res.data.disagreeLabel || sideB,
+      agree: (res.data.agree || []).slice(0, 2),
+      disagree: (res.data.disagree || []).slice(0, 2),
+      fromCache: false,
+    };
+
+    await saveCachedWritingIdeas(env, ideas).catch(() => {});
+    return ideas;
+  } catch (err: unknown) {
+    const e = err as Error & { code?: string };
+    if (e.code === 'MISSING_API_KEY') {
+      return getBuiltInFallbackQ8Ideas(task);
+    }
+    throw err;
+  }
 }

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { LRPart, SpeakingTaskSpec, ToeicAccent, WritingTaskSpec } from '../shared/types';
+import type { LRPart, SpeakingTaskSpec, ToeicAccent, WritingQ8Mode, WritingTaskSpec } from '../shared/types';
 import { calculateScaledSectionLr } from '../shared/etsScoring';
 import { SEED_LR_GROUPS } from '../server/seedBank';
 import { assembleLrTest, type AssembleLrOptions } from '../server/banks/lrPacks';
@@ -30,6 +30,7 @@ import {
   evaluateSpeakingWorker,
   evaluateWritingWorker,
   generateOnDemandLrDrillWorker,
+  getOrGenerateWritingQ8IdeasWorker,
   getWorkerGenAiClient,
   sha256Hex,
   synthesizeTtsWorker,
@@ -546,20 +547,50 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
   // 4-Stage Multi-Agent Writing Evaluation
   if (method === 'POST' && pathname === '/api/evaluate/writing') {
     try {
-      const body = await readJsonBody<{ taskId?: string; text?: string; isFullMock?: boolean }>(request);
+      const body = await readJsonBody<{
+        taskId?: string;
+        text?: string;
+        isFullMock?: boolean;
+        writingMode?: string;
+      }>(request);
       const task = findWritingTaskById(String(body.taskId || ''));
       if (!task) return json({ error: 'Writing task not found.' }, 404);
+
+      const validModes = new Set(['warmup150', 'guided300', 'free300']);
+      const safeMode: WritingQ8Mode | undefined = validModes.has(String(body.writingMode))
+        ? (String(body.writingMode) as WritingQ8Mode)
+        : undefined;
 
       const evaluation = await evaluateWritingWorker(env, {
         task,
         text: String(body.text || ''),
         isFullMock: Boolean(body.isFullMock),
+        writingMode: safeMode,
       });
       return json({ ok: true, evaluation });
     } catch (err: unknown) {
       const e = err as Error & { code?: string; stage0?: unknown };
       const status = e.code === 'STAGE0_BLOCKED' || e.code === 'MISSING_API_KEY' ? 400 : 500;
       return json({ error: e.message || 'Writing evaluation failed.', code: e.code, stage0: e.stage0 }, status);
+    }
+  }
+
+  // Cached Q8 Brainstorming Ideas Helper ($0 Supabase cache hit; 1 tiny flash-lite call on first miss)
+  if (method === 'POST' && pathname === '/api/writing/ideas') {
+    try {
+      const body = await readJsonBody<{ taskId?: string }>(request);
+      const task = findWritingTaskById(String(body.taskId || ''));
+      if (!task || task.questionNumber !== 8) {
+        return json({ error: 'Writing Q8 task not found.' }, 404);
+      }
+      const ideas = await getOrGenerateWritingQ8IdeasWorker(env, task);
+      return json({ ok: true, ideas });
+    } catch (err: unknown) {
+      const e = err as Error & { code?: string };
+      return json(
+        { error: e.message || 'Could not generate essay ideas.', code: e.code },
+        e.code === 'MISSING_API_KEY' ? 400 : 500
+      );
     }
   }
 

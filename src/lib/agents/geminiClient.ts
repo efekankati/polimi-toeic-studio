@@ -90,6 +90,7 @@ export async function runStructuredAgentCall<T>(params: {
   contents: Part[] | string;
   responseSchema: Schema;
   temperature?: number;
+  maxOutputTokens?: number;
   timeoutMs?: number;
   fallbackModel?: string;
 }): Promise<{
@@ -119,6 +120,7 @@ export async function runStructuredAgentCall<T>(params: {
           responseMimeType: 'application/json',
           responseSchema: params.responseSchema,
           temperature: params.temperature ?? 0.2,
+          ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
           thinkingConfig: {
             thinkingLevel: mapThinkingLevel(thinkingLevel),
           },

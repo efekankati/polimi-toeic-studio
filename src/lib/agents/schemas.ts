@@ -219,3 +219,48 @@ export const GENERATED_LR_GROUP_SCHEMA: Schema = {
   },
   required: ['groups'],
 };
+
+const IDEA_ITEM_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    reasonEn: {
+      type: Type.STRING,
+      description: '1 short, easy-to-argue B2 English reason (max 14 words)',
+    },
+    exampleEn: {
+      type: Type.STRING,
+      description: '1 concrete 1-line workplace/university example in English (max 18 words)',
+    },
+    glossIt: {
+      type: Type.STRING,
+      description: 'Very brief Italian gloss of the idea (max 10 words)',
+    },
+  },
+  required: ['reasonEn', 'exampleEn', 'glossIt'],
+};
+
+export const WRITING_Q8_IDEAS_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    agreeLabel: {
+      type: Type.STRING,
+      description: 'Short label for Side A / Agree position (e.g. "Agree / Option A")',
+    },
+    disagreeLabel: {
+      type: Type.STRING,
+      description: 'Short label for Side B / Disagree position (e.g. "Disagree / Option B")',
+    },
+    agree: {
+      type: Type.ARRAY,
+      items: IDEA_ITEM_SCHEMA,
+      description: 'Exactly 2 simple Agree / Side A reasons with 1-line examples',
+    },
+    disagree: {
+      type: Type.ARRAY,
+      items: IDEA_ITEM_SCHEMA,
+      description: 'Exactly 2 simple Disagree / Side B reasons with 1-line examples',
+    },
+  },
+  required: ['agreeLabel', 'disagreeLabel', 'agree', 'disagree'],
+};
+

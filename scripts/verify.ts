@@ -700,6 +700,55 @@ try {
     'TTS cache rows must never appear in dashboard recentEvaluations'
   );
   db.prepare("DELETE FROM ai_eval_cache WHERE sha256_key = 'tts:verify-tts-1'").run();
+
+  // 12. Writing Q8 Guided Blueprint, Stage 0 Structure Check & $0 Cached Ideas Verification
+  const warmupSample = [
+    'In my opinion, flexible hybrid work schedules improve both focus and job satisfaction.',
+    'The main reason for this is that employees avoid exhausting daily commutes. For example, software engineers at our Milan office finish complex tasks faster on quiet remote days.',
+    'In conclusion, for these reasons I believe that hybrid arrangements benefit everyone.',
+  ].join('\n\n');
+  const s0Warmup = runWritingStage0Preflight({
+    text: warmupSample,
+    questionNumber: 8,
+    writingMode: 'warmup150',
+  });
+  assert.equal(s0Warmup.passedPreflight, true);
+  assert.equal(s0Warmup.writingMode, 'warmup150');
+  assert.equal(s0Warmup.expectedMinWords, 150);
+  assert.equal(s0Warmup.expectedParagraphs, 3);
+  assert.equal(s0Warmup.paragraphCount, 3);
+  assert.equal(s0Warmup.structureCheck?.hasIntroThesis, true);
+  assert.equal(s0Warmup.structureCheck?.hasExampleMarker, true);
+  assert.equal(s0Warmup.structureCheck?.hasConclusionMarker, true);
+
+  const s0FullUnstructured = runWritingStage0Preflight({
+    text: 'Working from home is nice and people save money on trains every week.',
+    questionNumber: 8,
+    writingMode: 'guided300',
+  });
+  assert.equal(s0FullUnstructured.expectedMinWords, 300);
+  assert.equal(s0FullUnstructured.expectedParagraphs, 4);
+  assert.ok((s0FullUnstructured.structureTips?.length || 0) >= 3, 'Unstructured short Q8 draft must produce gentle structure tips');
+
+  // Seed cached Q8 ideas in SQLite and verify /api/writing/ideas returns $0 cache hit without leaking into recentEvaluations
+  db.prepare(`
+    INSERT OR REPLACE INTO writing_ideas_cache (task_id, ideas_json, created_at)
+    VALUES ('wrt-prac-q8', '{"taskId":"wrt-prac-q8","agreeLabel":"Side A","disagreeLabel":"Side B","agree":[{"reasonEn":"Improves focus","exampleEn":"For example, live labs clarify doubts fast.","glossIt":"Migliora l attenzione."}],"disagree":[{"reasonEn":"Saves commuting time","exampleEn":"For example, commuters replay lectures.","glossIt":"Risparmia pendolarismo."}]}', datetime('now'))
+  `).run();
+  const ideasRes = (await (
+    await fetch(`http://127.0.0.1:${apiPort}/api/writing/ideas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: 'wrt-prac-q8' }),
+    })
+  ).json()) as {
+    ok: boolean;
+    ideas: { fromCache?: boolean; agree: unknown[]; disagree: unknown[] };
+  };
+  assert.equal(ideasRes.ok, true);
+  assert.equal(ideasRes.ideas.fromCache, true, 'Cached Q8 ideas must return for $0 from SQLite');
+  assert.equal(ideasRes.ideas.agree.length, 1);
+  db.prepare("DELETE FROM writing_ideas_cache WHERE task_id = 'wrt-prac-q8'").run();
 } finally {
   apiSrv.close();
 }

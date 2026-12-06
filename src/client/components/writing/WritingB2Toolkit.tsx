@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Lightbulb,
@@ -7,6 +7,7 @@ import {
   Check,
   X,
   FileText,
+  Sparkles,
 } from 'lucide-react';
 
 export type VocabCategory =
@@ -15,6 +16,236 @@ export type VocabCategory =
   | 'Business Verbs'
   | 'Adjectives & Adverbs'
   | 'Email Phrases';
+
+export type StarterRoleId =
+  | 'intro'
+  | 'reason1'
+  | 'reason2'
+  | 'example'
+  | 'conclusion'
+  | 'email_open'
+  | 'email_body'
+  | 'email_close';
+
+export interface StarterChip {
+  label: string;
+  insertText: string;
+  hintIt: string;
+  hintEn: string;
+}
+
+export interface StarterRoleGroup {
+  id: StarterRoleId;
+  forTasks: 'essay' | 'email';
+  titleEn: string;
+  titleIt: string;
+  chips: StarterChip[];
+}
+
+export const STARTER_ROLE_GROUPS: StarterRoleGroup[] = [
+  {
+    id: 'intro',
+    forTasks: 'essay',
+    titleEn: 'Opinion / Intro',
+    titleIt: 'Opinione / Introduzione',
+    chips: [
+      {
+        label: 'In my opinion, ...',
+        insertText: 'In my opinion, ',
+        hintIt: 'Dichiara subito la tua opinione in modo chiaro',
+        hintEn: 'State your clear position right away',
+      },
+      {
+        label: 'I strongly believe that ...',
+        insertText: 'I strongly believe that ',
+        hintIt: 'Formula decisa da livello B2/C1',
+        hintEn: 'Confident B2/C1 thesis opener',
+      },
+      {
+        label: 'While some people argue that ..., I think ...',
+        insertText: 'While some people argue that , I think ',
+        hintIt: 'Riconosci il lato opposto prima della tua tesi',
+        hintEn: 'Acknowledge the other view before your thesis',
+      },
+      {
+        label: 'From my perspective, ...',
+        insertText: 'From my perspective, ',
+        hintIt: 'Alternativa naturale a "In my opinion"',
+        hintEn: 'Natural alternative to "In my opinion"',
+      },
+    ],
+  },
+  {
+    id: 'reason1',
+    forTasks: 'essay',
+    titleEn: 'Reason 1',
+    titleIt: 'Primo Motivo',
+    chips: [
+      {
+        label: 'First of all, ...',
+        insertText: 'First of all, ',
+        hintIt: 'Apri il primo paragrafo centrale',
+        hintEn: 'Open your first body paragraph cleanly',
+      },
+      {
+        label: 'The main reason for this is that ...',
+        insertText: 'The main reason for this is that ',
+        hintIt: 'Spiega il motivo principale in modo diretto',
+        hintEn: 'Introduce your strongest core reason',
+      },
+      {
+        label: 'One key benefit is that ...',
+        insertText: 'One key benefit is that ',
+        hintIt: 'Evidenzia subito un vantaggio pratico',
+        hintEn: 'Highlight a concrete practical benefit',
+      },
+    ],
+  },
+  {
+    id: 'reason2',
+    forTasks: 'essay',
+    titleEn: 'Reason 2',
+    titleIt: 'Secondo Motivo',
+    chips: [
+      {
+        label: 'In addition, ...',
+        insertText: 'In addition, ',
+        hintIt: 'Aggiungi un secondo motivo distinto',
+        hintEn: 'Add a second distinct supporting point',
+      },
+      {
+        label: 'Another important advantage is that ...',
+        insertText: 'Another important advantage is that ',
+        hintIt: 'Formula B2+ chiara per il secondo argomento',
+        hintEn: 'High-scoring B2+ second reason opener',
+      },
+      {
+        label: 'Furthermore, ...',
+        insertText: 'Furthermore, ',
+        hintIt: 'Connettivo formale per rafforzare la tesi',
+        hintEn: 'Formal transition to reinforce your stance',
+      },
+    ],
+  },
+  {
+    id: 'example',
+    forTasks: 'essay',
+    titleEn: 'Giving Examples',
+    titleIt: 'Dare Esempi Concreti',
+    chips: [
+      {
+        label: 'For example, ...',
+        insertText: 'For example, ',
+        hintIt: 'Introduci un caso concreto (lavoro/università)',
+        hintEn: 'Introduce a concrete workplace or university case',
+      },
+      {
+        label: 'In my experience, ...',
+        insertText: 'In my experience, ',
+        hintIt: 'Usa un esempio vissuto facile da raccontare',
+        hintEn: 'Use a personal example that is easy to explain',
+      },
+      {
+        label: 'A clear example of this is ...',
+        insertText: 'A clear example of this is ',
+        hintIt: 'Ottima struttura B2+ per collegare teoria e pratica',
+        hintEn: 'Strong B2+ bridge from claim to concrete case',
+      },
+    ],
+  },
+  {
+    id: 'conclusion',
+    forTasks: 'essay',
+    titleEn: 'Conclusion',
+    titleIt: 'Conclusione',
+    chips: [
+      {
+        label: 'In conclusion, ...',
+        insertText: 'In conclusion, ',
+        hintIt: 'Segnala chiaramente il paragrafo finale',
+        hintEn: 'Clearly signal your closing paragraph',
+      },
+      {
+        label: 'To sum up, for these reasons I believe that ...',
+        insertText: 'To sum up, for these reasons I believe that ',
+        hintIt: 'Riassumi la tua posizione in una frase completa',
+        hintEn: 'Restate your stance cleanly in one closing sentence',
+      },
+      {
+        label: 'Overall, taking these points into account, ...',
+        insertText: 'Overall, taking these points into account, ',
+        hintIt: 'Chiusura elegante da fascia alta',
+        hintEn: 'Polished high-band summary closer',
+      },
+    ],
+  },
+  {
+    id: 'email_open',
+    forTasks: 'email',
+    titleEn: '1–2. Greeting & Purpose',
+    titleIt: '1–2. Saluto e Scopo Email',
+    chips: [
+      {
+        label: 'Thank you for reaching out regarding ...',
+        insertText: 'Thank you for reaching out regarding ',
+        hintIt: 'Ringrazia e cita subito il tema della mail ricevuta',
+        hintEn: 'Acknowledge the sender and topic politely',
+      },
+      {
+        label: 'I am writing in response to your email about ...',
+        insertText: 'I am writing in response to your email about ',
+        hintIt: 'Apertura formale chiara per Q6–Q7',
+        hintEn: 'Clean formal purpose line for Q6–Q7',
+      },
+    ],
+  },
+  {
+    id: 'email_body',
+    forTasks: 'email',
+    titleEn: '3. Addressing Directives & Polite Requests',
+    titleIt: '3. Rispondere ai Punti Richiesti',
+    chips: [
+      {
+        label: 'Regarding your first question, ...',
+        insertText: 'Regarding your first question, ',
+        hintIt: 'Rispondi in ordine al primo punto richiesto',
+        hintEn: 'Address the first prompt directive cleanly',
+      },
+      {
+        label: 'Could you please confirm whether ...',
+        insertText: 'Could you please confirm whether ',
+        hintIt: 'Fai una domanda cortese e professionale',
+        hintEn: 'Polite indirect question for business emails',
+      },
+      {
+        label: 'In addition, please note that ...',
+        insertText: 'In addition, please note that ',
+        hintIt: 'Introduci un dettaglio o una condizione importante',
+        hintEn: 'Introduce an important policy or detail',
+      },
+    ],
+  },
+  {
+    id: 'email_close',
+    forTasks: 'email',
+    titleEn: '4–5. Offer Help & Sign-off',
+    titleIt: '4–5. Disponibilità e Saluto Finale',
+    chips: [
+      {
+        label: 'Please let me know if you need any further information.',
+        insertText: 'Please let me know if you need any further information.',
+        hintIt: 'Chiusura cortese standard prima dei saluti',
+        hintEn: 'Polite helpful closing sentence',
+      },
+      {
+        label: 'Best regards,',
+        insertText: '\n\nBest regards,\n',
+        hintIt: 'Saluto professionale versatile',
+        hintEn: 'Clean professional sign-off',
+      },
+    ],
+  },
+];
 
 interface VocabItem {
   term: string;
@@ -25,7 +256,6 @@ interface VocabItem {
 }
 
 const B2_VOCAB: VocabItem[] = [
-  // Linking & Structuring
   {
     term: 'Furthermore / Moreover',
     insertText: 'Furthermore, ',
@@ -89,8 +319,6 @@ const B2_VOCAB: VocabItem[] = [
     note: 'Signal your final summary paragraph',
     example: 'In conclusion, investing in employee training benefits everyone.',
   },
-
-  // Business Verbs
   {
     term: 'schedule / reschedule',
     insertText: 'reschedule ',
@@ -147,8 +375,6 @@ const B2_VOCAB: VocabItem[] = [
     note: 'Handle an issue, complaint, or concern',
     example: 'Our support team will address this issue promptly.',
   },
-
-  // Adjectives & Adverbs
   {
     term: 'efficient / reliable',
     insertText: 'efficient ',
@@ -191,8 +417,6 @@ const B2_VOCAB: VocabItem[] = [
     note: 'Describe degree or present status',
     example: 'Automated tools significantly reduce manual errors.',
   },
-
-  // Email Phrases
   {
     term: 'I am writing to inquire about…',
     insertText: 'I am writing to inquire about ',
@@ -260,35 +484,35 @@ const SKILL_GUIDES: SkillGuide[] = [
     summary: 'Address all 3 directives in a polite, well-structured business email.',
     tips: [
       'Tick off every required directive on the left checklist — missing one caps your score.',
-      'Keep paragraphs short: Greeting → Purpose → 1 short block per directive → Closing.',
+      'Keep paragraphs short: Greeting → Purpose → Required Directives → Help → Sign-off.',
       'Match the register: polite, direct, and solution-oriented.',
       'Reserve 60 seconds at the end to verify verb tenses, prepositions, and spelling.',
     ],
     templateLabel: 'Insert Email Skeleton',
     templateText:
-      'Dear [Name],\n\nThank you for your email regarding [topic]. I am writing to...\n\nFirst, ...\nIn addition, ...\nCould you please let me know if...?\n\nPlease let me know if you need any further information. I look forward to hearing from you.\n\nBest regards,\n[Your Name]',
+      'Dear [Name],\n\nThank you for reaching out regarding [topic].\n\nRegarding your first question, ...\nIn addition, ...\nCould you please confirm whether...?\n\nPlease let me know if you need any further information.\n\nBest regards,\n[Your Name]',
   },
   {
     id: 'essay',
     title: 'Opinion Essay',
     range: 'Q8',
-    summary: '300+ words across 4 clear paragraphs in 30 minutes.',
+    summary: '300+ words across 4 clear paragraphs (or 150w in 3 blocks for Warm-Up).',
     tips: [
-      'Time split (30m): 3–4 min outline → 22 min write → 4–5 min proofread.',
-      'Paragraph 1 (Intro): Paraphrase the prompt + state a clear thesis/opinion.',
-      'Paragraph 2 (Body 1): Main reason #1 + specific workplace/everyday example.',
-      'Paragraph 3 (Body 2): Main reason #2 (or counter-argument + rebuttal) + example.',
-      'Paragraph 4 (Conclusion): Restate your opinion in fresh words + final takeaway.',
+      'Paragraph 1 (Intro): Paraphrase the prompt + state a clear opinion ("In my opinion...").',
+      'Paragraph 2 (Reason 1): First simple reason + 1 concrete example ("For example...").',
+      'Paragraph 3 (Reason 2): Second distinct reason + 1 concrete example ("In addition...").',
+      'Paragraph 4 (Conclusion): Restate your opinion in fresh words ("In conclusion...").',
     ],
     templateLabel: 'Insert 4-Paragraph Essay Skeleton',
     templateText:
-      'In recent years, [paraphrase the topic] has become an important issue. In my opinion, [state your clear position] because [reason 1] and [reason 2].\n\nFirst of all, [topic sentence for reason 1]. For instance, [specific example]. As a result, [explain impact].\n\nFurthermore, [topic sentence for reason 2]. Although some people argue that [counter-argument], [rebuttal/explanation]. Specifically, [example].\n\nIn conclusion, taking everything into account, I strongly believe that [restate opinion] as it leads to [key benefit].',
+      'In recent years, [topic] has become a widely discussed topic. In my opinion, [your clear position] because it improves efficiency and supports long-term results.\n\nFirst of all, [main reason 1]. For example, [concrete workplace or university example].\n\nIn addition, [main reason 2]. In my experience, [second specific example].\n\nIn conclusion, for these reasons I strongly believe that [restate your opinion].',
   },
 ];
 
 interface Props {
   activeQuestionNumber: number;
   isLocked: boolean;
+  guideLang?: 'it' | 'en';
   onInsertText: (text: string) => void;
   onClose: () => void;
 }
@@ -296,16 +520,35 @@ interface Props {
 export default function WritingB2Toolkit({
   activeQuestionNumber,
   isLocked,
+  guideLang = 'it',
   onInsertText,
   onClose,
 }: Props) {
-  const [tab, setTab] = useState<'vocab' | 'skills'>('vocab');
+  const [tab, setTab] = useState<'starters' | 'vocab' | 'skills'>(
+    activeQuestionNumber >= 6 ? 'starters' : 'vocab'
+  );
   const [category, setCategory] = useState<VocabCategory>('All');
   const [query, setQuery] = useState('');
   const [justInserted, setJustInserted] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (activeQuestionNumber >= 6) {
+      setTab('starters');
+    }
+  }, [activeQuestionNumber]);
+
   const activeSkillId: SkillGuide['id'] =
     activeQuestionNumber <= 5 ? 'photo' : activeQuestionNumber <= 7 ? 'email' : 'essay';
+
+  const starterGroups = useMemo(() => {
+    if (activeQuestionNumber === 8) {
+      return STARTER_ROLE_GROUPS.filter((g) => g.forTasks === 'essay');
+    }
+    if (activeQuestionNumber >= 6) {
+      return STARTER_ROLE_GROUPS.filter((g) => g.forTasks === 'email');
+    }
+    return STARTER_ROLE_GROUPS;
+  }, [activeQuestionNumber]);
 
   const filteredVocab = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -326,7 +569,7 @@ export default function WritingB2Toolkit({
     setJustInserted(label);
     setTimeout(() => {
       setJustInserted((prev) => (prev === label ? null : prev));
-    }, 1400);
+    }, 1200);
   }
 
   return (
@@ -334,7 +577,7 @@ export default function WritingB2Toolkit({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-[#007AFF]/15 text-[#007AFF] flex items-center justify-center">
+          <div className="w-8 h-8 rounded-xl bg-[#007AFF]/15 text-[#007AFF] flex items-center justify-center shrink-0">
             <BookOpen className="w-4 h-4" />
           </div>
           <div>
@@ -342,34 +585,47 @@ export default function WritingB2Toolkit({
               B2 Writing Toolkit
             </h3>
             <p className="text-[11px] text-slate-500">
-              Tap any phrase or template to insert into your draft
+              {guideLang === 'it'
+                ? 'Tocca una frase per inserirla direttamente dove si trova il cursore'
+                : 'Tap any starter chip to insert directly at your cursor'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] p-1 text-xs font-semibold">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] p-1 text-[11px] sm:text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setTab('starters')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg transition ${
+                tab === 'starters'
+                  ? 'bg-white dark:bg-[#1C1C1E] text-[#007AFF] shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Starters
+            </button>
             <button
               type="button"
               onClick={() => setTab('vocab')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg transition ${
                 tab === 'vocab'
                   ? 'bg-white dark:bg-[#1C1C1E] text-[#007AFF] shadow-sm'
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              <BookOpen className="w-3.5 h-3.5" /> B2 Vocab
+              <BookOpen className="w-3.5 h-3.5" /> Vocab
             </button>
             <button
               type="button"
               onClick={() => setTab('skills')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg transition ${
                 tab === 'skills'
                   ? 'bg-white dark:bg-[#1C1C1E] text-[#5856D6] shadow-sm'
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              <Lightbulb className="w-3.5 h-3.5" /> Skills &amp; Templates
+              <Lightbulb className="w-3.5 h-3.5" /> Blueprints
             </button>
           </div>
 
@@ -384,9 +640,49 @@ export default function WritingB2Toolkit({
         </div>
       </div>
 
-      {tab === 'vocab' ? (
+      {tab === 'starters' ? (
         <div className="space-y-3">
-          {/* Search + Category Pills */}
+          {starterGroups.map((group) => (
+            <div
+              key={group.id}
+              className="p-3 rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/5 dark:border-white/10 space-y-2"
+            >
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                {guideLang === 'it' ? group.titleIt : group.titleEn}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {group.chips.map((chip) => {
+                  const key = `${group.id}-${chip.label}`;
+                  const inserted = justInserted === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={isLocked}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleInsert(chip.insertText, key)}
+                      title={guideLang === 'it' ? chip.hintIt : chip.hintEn}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition disabled:opacity-40 text-left ${
+                        inserted
+                          ? 'bg-[#34C759]/15 text-[#248A3D] dark:text-[#30D158]'
+                          : 'bg-[#007AFF]/10 text-[#007AFF] hover:bg-[#007AFF]/20 active:scale-[0.98]'
+                      }`}
+                    >
+                      {inserted ? (
+                        <Check className="w-3 h-3 shrink-0" />
+                      ) : (
+                        <Plus className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>{chip.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : tab === 'vocab' ? (
+        <div className="space-y-3">
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -418,7 +714,6 @@ export default function WritingB2Toolkit({
             </div>
           </div>
 
-          {/* Vocab Grid */}
           <div className="grid sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
             {filteredVocab.map((item) => {
               const inserted = justInserted === item.term;
@@ -445,6 +740,7 @@ export default function WritingB2Toolkit({
                   <button
                     type="button"
                     disabled={isLocked}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleInsert(item.insertText, item.term)}
                     className={`self-start inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition disabled:opacity-40 ${
                       inserted
@@ -516,6 +812,7 @@ export default function WritingB2Toolkit({
                   <button
                     type="button"
                     disabled={isLocked}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleInsert(guide.templateText!, guide.id)}
                     className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold transition disabled:opacity-40 ${
                       inserted

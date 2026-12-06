@@ -98,6 +98,23 @@ export interface SpeakingTaskSpec {
 
 export type WritingTaskNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
+export type WritingQ8Mode = 'warmup150' | 'guided300' | 'free300';
+
+export interface WritingQ8IdeaItem {
+  reasonEn: string;
+  exampleEn: string;
+  glossIt: string;
+}
+
+export interface WritingQ8Ideas {
+  taskId: string;
+  agreeLabel: string;
+  disagreeLabel: string;
+  agree: WritingQ8IdeaItem[];
+  disagree: WritingQ8IdeaItem[];
+  fromCache?: boolean;
+}
+
 export interface WritingTaskSpec {
   id: string;
   packId: string;
@@ -118,6 +135,10 @@ export interface WritingTaskSpec {
   };
   directivesChecklist?: string[]; // 3 required tasks in Q6-7
   targetMinWords?: number; // 300 words for Q8
+  ideaSideLabels?: {
+    agree: string;
+    disagree: string;
+  };
 }
 
 export interface TengQuestion {
@@ -155,6 +176,16 @@ export interface Stage0Facts {
   sentenceCount?: number;
   targetWordsValidation?: TargetWordValidation[];
   allMandatoryWordsPresent?: boolean;
+  writingMode?: WritingQ8Mode;
+  expectedMinWords?: number;
+  expectedParagraphs?: number;
+  structureCheck?: {
+    hasIntroThesis: boolean;
+    hasBodyConnectors: boolean;
+    hasExampleMarker: boolean;
+    hasConclusionMarker: boolean;
+  };
+  structureTips?: string[];
 }
 
 export interface DetectedErrorItem {

@@ -42,11 +42,12 @@ import { calculateScaledSectionLr } from '../shared/etsScoring';
 import {
   evaluateSpeakingSubmission,
   evaluateWritingSubmission,
+  getOrGenerateWritingQ8Ideas,
 } from '../lib/agents/pipeline';
 import { synthesizeOrGetCachedTts } from '../lib/agents/ttsService';
 import { generateOnDemandLrDrill } from '../lib/agents/testGenerator';
 import { getGenAiClient, sha256Hex } from '../lib/agents/geminiClient';
-import type { LRPart, ToeicAccent } from '../shared/types';
+import type { LRPart, ToeicAccent, WritingQ8Mode } from '../shared/types';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -537,16 +538,22 @@ app.post('/api/evaluate/speaking', async (req, res) => {
 // 4-Stage Multi-Agent Writing Evaluation Endpoint
 app.post('/api/evaluate/writing', async (req, res) => {
   try {
-    const { taskId, text = '', isFullMock = false } = req.body || {};
+    const { taskId, text = '', isFullMock = false, writingMode } = req.body || {};
     const task = findWritingTaskById(String(taskId || ''));
     if (!task) {
       return res.status(404).json({ error: 'Writing task not found.' });
     }
 
+    const validModes = new Set(['warmup150', 'guided300', 'free300']);
+    const safeMode: WritingQ8Mode | undefined = validModes.has(String(writingMode))
+      ? (String(writingMode) as WritingQ8Mode)
+      : undefined;
+
     const evaluation = await evaluateWritingSubmission({
       task,
       text: String(text),
       isFullMock: Boolean(isFullMock),
+      writingMode: safeMode,
     });
 
     res.json({ ok: true, evaluation });
@@ -557,6 +564,25 @@ app.post('/api/evaluate/writing', async (req, res) => {
       error: e.message || 'Writing evaluation failed.',
       code: e.code,
       stage0: e.stage0,
+    });
+  }
+});
+
+// Cached Q8 Brainstorming Ideas Helper ($0 SQLite cache hit; 1 tiny flash-lite call on first miss)
+app.post('/api/writing/ideas', async (req, res) => {
+  try {
+    const { taskId } = req.body || {};
+    const task = findWritingTaskById(String(taskId || ''));
+    if (!task || task.questionNumber !== 8) {
+      return res.status(404).json({ error: 'Writing Q8 task not found.' });
+    }
+    const ideas = await getOrGenerateWritingQ8Ideas(task);
+    res.json({ ok: true, ideas });
+  } catch (err: unknown) {
+    const e = err as Error & { code?: string };
+    res.status(e.code === 'MISSING_API_KEY' ? 400 : 500).json({
+      error: e.message || 'Could not generate essay ideas.',
+      code: e.code,
     });
   }
 });

@@ -2,6 +2,7 @@ import type {
   AppSettings,
   MultiAgentEvaluation,
   SrsMistakeCard,
+  WritingQ8Ideas,
 } from '../shared/types';
 
 export interface WorkerEnv {
@@ -209,7 +210,7 @@ export async function resetAllProgress(env: WorkerEnv): Promise<{ backupPath: st
       sbFetch(env, 'toeic_part_accuracy_stats', { method: 'DELETE', query: 'bucket_key=not.is.null' }),
       sbFetch(env, 'toeic_srs_mistakes', { method: 'DELETE', query: 'dedup_key=not.is.null' }),
       sbFetch(env, 'toeic_session_checkpoints', { method: 'DELETE', query: 'session_key=not.is.null' }),
-      sbFetch(env, 'toeic_ai_eval_cache', { method: 'DELETE', query: 'modality=neq.tts' }),
+      sbFetch(env, 'toeic_ai_eval_cache', { method: 'DELETE', query: 'modality=in.(speaking,writing)' }),
     ]);
     await sbFetch(env, 'toeic_kv_settings', {
       method: 'POST',
@@ -458,6 +459,67 @@ export async function saveCachedEvaluation(
       question_number: evaluation.questionNumber,
       evaluation_json: JSON.stringify(evaluation),
       hit_count: 0,
+      created_at: new Date().toISOString(),
+    },
+  });
+}
+
+export async function getCachedWritingIdeas(
+  env: WorkerEnv,
+  taskId: string
+): Promise<WritingQ8Ideas | null> {
+  if (!isSupabaseConfigured(env)) return null;
+  const dbKey = `q8_ideas:${taskId}`;
+  const rows = await sbFetch<Array<{ evaluation_json: string; hit_count: number }>>(
+    env,
+    'toeic_ai_eval_cache',
+    {
+      query: `sha256_key=eq.${encodeURIComponent(dbKey)}&select=evaluation_json,hit_count`,
+    }
+  ).catch(() => []);
+  const row = rows[0];
+  if (!row) return null;
+
+  await sbFetch(env, 'toeic_ai_eval_cache', {
+    method: 'PATCH',
+    query: `sha256_key=eq.${encodeURIComponent(dbKey)}`,
+    prefer: 'return=minimal',
+    body: { hit_count: Number(row.hit_count || 0) + 1 },
+  }).catch(() => {});
+
+  await logTokenTelemetry(env, {
+    purpose: 'writing_q8_ideas_cache_hit',
+    stage: 'ideas_cache',
+    modelName: 'supabase-cache',
+    thinkingLevel: 'minimal',
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    thinkingTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    cacheHit: 1,
+  }).catch(() => {});
+
+  const parsed = JSON.parse(row.evaluation_json) as WritingQ8Ideas;
+  return { ...parsed, taskId, fromCache: true };
+}
+
+export async function saveCachedWritingIdeas(
+  env: WorkerEnv,
+  ideas: WritingQ8Ideas
+): Promise<void> {
+  if (!isSupabaseConfigured(env)) return;
+  await sbFetch(env, 'toeic_ai_eval_cache', {
+    method: 'POST',
+    query: 'on_conflict=sha256_key',
+    prefer: 'resolution=merge-duplicates,return=minimal',
+    body: {
+      sha256_key: `q8_ideas:${ideas.taskId}`,
+      task_id: ideas.taskId,
+      modality: 'q8_ideas',
+      question_number: 8,
+      evaluation_json: JSON.stringify({ ...ideas, fromCache: false }),
+      hit_count: 1,
       created_at: new Date().toISOString(),
     },
   });
