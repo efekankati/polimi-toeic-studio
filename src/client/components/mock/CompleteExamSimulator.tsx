@@ -23,6 +23,7 @@ import {
   rubricToScaled200,
 } from '../../../shared/etsScoring';
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
+import { preloadAudioBatch } from '../../utils/safariAudio';
 import TestBriefingCard from '../common/TestBriefingCard';
 import LrSimulator from '../lr/LrSimulator';
 import SpeakingSimulator from '../speaking/SpeakingSimulator';
@@ -99,6 +100,53 @@ export default function CompleteExamSimulator({
       })
       .catch(() => {});
   }, [partKey]);
+
+  // Preload Listening + Speaking audio right on the 4-Skills Briefing page so Q1 starts with 0ms wait!
+  useEffect(() => {
+    if (!settings.hasApiKey) return;
+    const abortCtrl = new AbortController();
+
+    (async () => {
+      try {
+        const [lrRes, spkRes] = await Promise.all([
+          clientApi.getLrBank({
+            fullMock: !isMini30,
+            preset: isMini30 ? 'listening_mini10' : 'full200',
+            testNumber,
+          }),
+          clientApi.getSpeakingBank(testNumber, isMini30 ? 'mini' : 'mock'),
+        ]);
+        if (abortCtrl.signal.aborted) return;
+
+        const lrListening = (lrRes.groups || []).filter(
+          (g) => g.section === 'listening' && g.audioScript
+        );
+        const targetLr = isMini30 ? lrListening : lrListening.slice(0, 6);
+        const spkPrompts = (spkRes.tasks || []).filter((t) => Boolean(t.audioPromptScript));
+
+        await preloadAudioBatch(
+          [
+            ...targetLr.map((g) => ({
+              id: g.id,
+              script: g.audioScript!,
+              accent: g.accent || 'US',
+              existingUrl: g.ttsAudioUrl,
+            })),
+            ...spkPrompts.map((t) => ({
+              id: t.id,
+              script: t.audioPromptScript!,
+              accent: t.accent || 'US',
+            })),
+          ],
+          { concurrency: 3, signal: abortCtrl.signal }
+        );
+      } catch {
+        // Ignore background preload errors
+      }
+    })();
+
+    return () => abortCtrl.abort();
+  }, [testNumber, isMini30, settings.hasApiKey]);
 
   const currentIdx = sections.findIndex((s) => s.id === activeSection);
 

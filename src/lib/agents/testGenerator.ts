@@ -4,6 +4,7 @@ import { getPublicSettings, saveGeneratedLrGroup } from '../../server/db';
 import { GENERATOR_STATIC_SYSTEM_PROMPT } from './prompts/generatorPrompt';
 import { GENERATED_LR_GROUP_SCHEMA } from './schemas';
 import { runStructuredAgentCall } from './geminiClient';
+import { synthesizeOrGetCachedTts } from './ttsService';
 
 export async function generateOnDemandLrDrill(params: {
   part: LRPart;
@@ -72,9 +73,26 @@ export async function generateOnDemandLrDrill(params: {
     };
 
     if (group.questions.length > 0) {
-      saveGeneratedLrGroup(group);
       saved.push(group);
     }
+  }
+
+  // Pre-synthesize & cache HD TTS audio immediately when creating a new Listening test!
+  if (section === 'listening' && saved.length > 0) {
+    await Promise.allSettled(
+      saved.map(async (group) => {
+        if (!group.audioScript) return;
+        const tts = await synthesizeOrGetCachedTts({
+          script: group.audioScript,
+          accent: group.accent || 'US',
+        });
+        group.ttsAudioUrl = tts.audioUrl;
+      })
+    );
+  }
+
+  for (const group of saved) {
+    saveGeneratedLrGroup(group);
   }
 
   return saved;
