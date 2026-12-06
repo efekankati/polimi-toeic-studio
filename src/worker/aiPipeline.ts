@@ -34,6 +34,10 @@ import {
   runWritingStage0Preflight,
 } from '../lib/agents/stage0Preflight';
 import {
+  sanitizeWritingStage2Report,
+  sanitizeWritingStage3Report,
+} from '../lib/agents/writingSanitizer';
+import {
   type WorkerEnv,
   getCachedEvaluation,
   getEffectiveGeminiApiKey,
@@ -274,7 +278,14 @@ function formatTaskContext(task: SpeakingTaskSpec | WritingTaskSpec): string {
   if (task.mandatoryWords) lines.push(`MANDATORY_TARGET_WORDS: ${task.mandatoryWords.join(', ')}`);
   if (task.sourceEmail) lines.push(`SOURCE_EMAIL: ${JSON.stringify(task.sourceEmail)}`);
   if (task.directivesChecklist) lines.push(`REQUIRED_EMAIL_DIRECTIVES: ${JSON.stringify(task.directivesChecklist)}`);
-  if (task.targetMinWords) lines.push(`TARGET_MIN_WORDS: ${task.targetMinWords}`);
+  if (task.targetMinWords) {
+    lines.push(`TARGET_MIN_WORDS: ${task.targetMinWords}`);
+    if (task.targetMinWords < 300) {
+      lines.push(
+        `MINI_ESSAY_CALIBRATION: Express timed mini-essay (${task.allocatedMinutes} min, target >= ${task.targetMinWords} words — NOT 300 words). Scale length expectations proportionally!`
+      );
+    }
+  }
   if (task.svgScene) lines.push(`VISUAL_SCENE_SVG_MARKUP: ${task.svgScene}`);
   return lines.join('\n');
 }
@@ -636,6 +647,7 @@ export async function evaluateWritingWorker(
   const settings = await getPublicSettings(env);
   const textHash = sha256Hex(params.text.trim());
   const modelSig = JSON.stringify({
+    v: 2,
     e: [settings.examinerModel, settings.examinerThinking],
     a: [
       settings.auditorModel,
@@ -693,40 +705,21 @@ export async function evaluateWritingWorker(
     auditorThinking = 'minimal';
   }
 
-  const [s2Res, s3Res] = await Promise.all([
-    runStructuredWorkerAgentCall<Stage2AuditorReport>(env, {
-      purpose: `Writing Q${params.task.questionNumber}`,
-      stage: 'stage2_auditor',
-      model: auditorModel,
-      thinkingLevel: auditorThinking,
-      timeoutMs: isFastWrtDrill ? 12_000 : 18_000,
-      fallbackModel: settings.examinerModel,
-      systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
-      contents: `${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
-        stage0
-      )}\nORIGINAL_CANDIDATE_WRITING:\n"""\n${params.text.trim()}\n"""\nSTAGE_1_EXAMINER_REPORT_JSON: ${JSON.stringify(
-        s1Res.data
-      )}\nIndependently audit Stage 1's grading against the original text, directives, and Stage 0 word/target counts, then output your merged Audit + Arbitration JSON.`,
-      responseSchema: STAGE2_AUDITOR_SCHEMA,
-    }),
-    runStructuredWorkerAgentCall<Stage3CoachReport>(env, {
-      purpose: `Writing Q${params.task.questionNumber}`,
-      stage: 'stage3_coach',
-      model: settings.coachModel,
-      thinkingLevel: settings.coachThinking,
-      timeoutMs: 15_000,
-      systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
-      contents: `TASK: Writing Q${params.task.questionNumber} (${params.task.category}) — ${
-        params.task.promptText
-      }\nCANDIDATE_TEXT:\n"""\n${params.text.trim()}\n"""\nPRELIMINARY_SCORE: ${
-        s1Res.data.preliminaryRubricScore
-      }/${params.task.maxRubricScore}\nDETECTED_ERRORS: ${JSON.stringify(
-        s1Res.data.detectedErrors
-      )}\nGenerate concise Italian-native L1 interference coaching, a B2+/C1 side-by-side upgrade, a short aloud rhythm script, and a 60s micro-drill.`,
-      responseSchema: STAGE3_COACH_SCHEMA,
-      temperature: 0.35,
-    }),
-  ]);
+  const s2Res = await runStructuredWorkerAgentCall<Stage2AuditorReport>(env, {
+    purpose: `Writing Q${params.task.questionNumber}`,
+    stage: 'stage2_auditor',
+    model: auditorModel,
+    thinkingLevel: auditorThinking,
+    timeoutMs: isFastWrtDrill ? 12_000 : 18_000,
+    fallbackModel: settings.examinerModel,
+    systemInstruction: AUDITOR_STATIC_SYSTEM_PROMPT,
+    contents: `${taskContext}\nSTAGE_0_FACTS: ${JSON.stringify(
+      stage0
+    )}\nORIGINAL_CANDIDATE_WRITING:\n"""\n${params.text.trim()}\n"""\nSTAGE_1_EXAMINER_REPORT_JSON: ${JSON.stringify(
+      s1Res.data
+    )}\nIndependently audit Stage 1's grading against the original text, directives, and Stage 0 word/target counts, then output your merged Audit + Arbitration JSON.`,
+    responseSchema: STAGE2_AUDITOR_SCHEMA,
+  });
 
   telemetry.push({
     stage: 'stage2_auditor',
@@ -793,6 +786,26 @@ export async function evaluateWritingWorker(
     finalStage2.scoreDelta = Number(actualDelta.toFixed(2));
   }
 
+  finalStage2 = sanitizeWritingStage2Report(finalStage2, params.text.trim());
+
+  const s3Res = await runStructuredWorkerAgentCall<Stage3CoachReport>(env, {
+    purpose: `Writing Q${params.task.questionNumber}`,
+    stage: 'stage3_coach',
+    model: settings.coachModel,
+    thinkingLevel: settings.coachThinking,
+    timeoutMs: 15_000,
+    systemInstruction: ITALIAN_COACH_STATIC_SYSTEM_PROMPT,
+    contents: `MODALITY: WRITING (TOEIC Writing Q${params.task.questionNumber} — ${params.task.category})\nCANDIDATE_TEXT (QUOTE ONLY VERBATIM SUBSTRINGS FROM THIS BLOCK FOR whatYouUsed — DO NOT INVENT OR QUOTE UNUSED WORDS):\n"""\n${params.text.trim()}\n"""\nVERIFIED_RUBRIC_SCORE: ${
+      finalStage2.finalRubricScore
+    }/${params.task.maxRubricScore}\nVERIFIED_WRITING_ERRORS: ${JSON.stringify(
+      finalStage2.verifiedErrors
+    )}\nGenerate strictly grounded Italian-native Writing L1 coaching (NO phonetic/pronunciation/stress categories, NO unused words), a B2+/C1 side-by-side written upgrade, and a 60s WRITTEN rewrite micro-drill.`,
+    responseSchema: STAGE3_COACH_SCHEMA,
+    temperature: 0.25,
+  });
+
+  const cleanStage3 = sanitizeWritingStage3Report(s3Res.data, finalStage2, params.text.trim());
+
   telemetry.push({
     stage: 'stage3_coach',
     model: s3Res.modelUsed,
@@ -824,10 +837,11 @@ export async function evaluateWritingWorker(
     fromCache: false,
     createdAt: new Date().toISOString(),
     scaledScore200,
+    submittedText: params.text.trim(),
     stage0,
     stage1: s1Res.data,
     stage2: finalStage2,
-    stage3: s3Res.data,
+    stage3: cleanStage3,
     telemetry,
     totalCostUsd,
   };

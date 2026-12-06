@@ -187,7 +187,9 @@ export default function MultiAgentResultSheet({ evaluation, settings, onRetry }:
               What You {evaluation.modality === 'speaking' ? 'Said (Verified Transcript)' : 'Wrote'}
             </div>
             <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
-              {stage2.verifiedTranscript || stage1.transcript || stage3.sideBySideUpgrade.originalSummary}
+              {evaluation.modality === 'writing'
+                ? evaluation.submittedText || stage3.sideBySideUpgrade.originalSummary
+                : stage2.verifiedTranscript || stage1.transcript || stage3.sideBySideUpgrade.originalSummary}
             </p>
           </div>
 
@@ -208,29 +210,51 @@ export default function MultiAgentResultSheet({ evaluation, settings, onRetry }:
             : stage3.sideBySideUpgrade.whyItScoresHigherEn}
         </p>
 
-        {/* Annotated Speaking Practice Script */}
-        <div className="p-4 rounded-xl border border-black/10 dark:border-white/10 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Stress &amp; Pause Shadowing Script (/ = breath • CAPS = primary stress)
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                playPromptOrScript({
-                  script: stage3.speakingPracticeScript.replace(/\*\*|\/\/|\//g, ''),
-                  accent: 'US',
-                })
-              }
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#007AFF]"
-            >
-              <Volume2 className="w-4 h-4" /> Listen Model Pace
-            </button>
+        {/* Modality-Specific Practice / Exact Fixes Block */}
+        {evaluation.modality === 'speaking' ? (
+          <div className="p-4 rounded-xl border border-black/10 dark:border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Stress &amp; Pause Shadowing Script (/ = breath • CAPS = primary stress)
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  playPromptOrScript({
+                    script: stage3.speakingPracticeScript.replace(/\*\*|\/\/|\//g, ''),
+                    accent: 'US',
+                  })
+                }
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#007AFF]"
+              >
+                <Volume2 className="w-4 h-4" /> Listen Model Pace
+              </button>
+            </div>
+            <div className="text-sm sm:text-[15px] leading-7">
+              {renderAnnotatedPracticeScript(stage3.speakingPracticeScript)}
+            </div>
           </div>
-          <div className="text-sm sm:text-[15px] leading-7">
-            {renderAnnotatedPracticeScript(stage3.speakingPracticeScript)}
+        ) : stage2.verifiedErrors?.length > 0 ? (
+          <div className="p-4 rounded-xl border border-black/10 dark:border-white/10 space-y-2.5">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Verified Line-by-Line Writing Fixes ({stage2.verifiedErrors.length})
+            </div>
+            <div className="space-y-2">
+              {stage2.verifiedErrors.map((err, idx) => (
+                <div
+                  key={idx}
+                  className="text-xs sm:text-sm flex flex-wrap items-baseline gap-1.5 p-2.5 rounded-lg bg-[#F2F2F7]/70 dark:bg-[#2C2C2E]/70"
+                >
+                  <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-[10px] font-bold uppercase">
+                    {err.issueType.replace(/_/g, ' ')}
+                  </span>
+                  <span className="line-through text-[#FF3B30] font-medium">“{err.span}”</span>
+                  <span className="font-bold text-[#34C759]">→ “{err.fix}”</span>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        ) : null}
 
         {/* 60-Second Micro-Drill */}
         <div className="p-4 rounded-xl bg-[#5856D6]/10 border border-[#5856D6]/20 space-y-2">

@@ -345,12 +345,28 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         : (listeningScaled ?? readingScaled ?? 10) * 2;
 
     const tNum = Math.max(1, Math.min(10, Number(testNumber) || 1));
+    const isListenOnlyMini = preset === 'listening_mini10' || preset === 'listening_mini';
+    const isReadOnlyMini = preset === 'reading_mini10' || preset === 'reading_mini';
     const partKey =
       mode === 'mock'
         ? `LR_MOCK_TEST_${tNum}`
+        : preset === 'listening_mini10'
+        ? `LR_LISTEN_MINI10_TEST_${tNum}`
+        : preset === 'reading_mini10'
+        ? `LR_READ_MINI10_TEST_${tNum}`
+        : preset === 'listening_mini'
+        ? `LR_LISTEN_MINI_TEST_${tNum}`
+        : preset === 'reading_mini'
+        ? `LR_READ_MINI_TEST_${tNum}`
         : mode === 'mini' || preset === 'mini25' || preset === 'mini50'
         ? `LR_MINI_TEST_${tNum}`
         : `LR_DRILL_${questions.length}`;
+    const recordedScaled = isListenOnlyMini
+      ? listeningScaled ?? 5
+      : isReadOnlyMini
+      ? readingScaled ?? 5
+      : totalScaled;
+    const recordedMaxScaled = isListenOnlyMini || isReadOnlyMini ? 495 : 990;
 
     const attemptId = crypto.randomUUID();
     await Promise.all([
@@ -364,8 +380,8 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         partKey,
         rawScore: lCorrect + rCorrect,
         maxRawScore: questions.length,
-        scaledScore: totalScaled,
-        maxScaledScore: 990,
+        scaledScore: recordedScaled,
+        maxScaledScore: recordedMaxScaled,
         listeningScaled,
         readingScaled,
       }),

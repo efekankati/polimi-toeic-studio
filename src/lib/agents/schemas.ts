@@ -3,7 +3,11 @@ import { Type, type Schema } from '@google/genai';
 export const DETECTED_ERROR_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
-    span: { type: Type.STRING, description: 'Exact short quote with issue (max 12 words)' },
+    span: {
+      type: Type.STRING,
+      description:
+        'EXACT verbatim quote copied from candidate submission ONLY (max 12 words; NEVER quote the question prompt or write commentary)',
+    },
     issueType: {
       type: Type.STRING,
       description: 'grammar | vocabulary | pronunciation | intonation | task_fulfillment | cohesion',
@@ -113,9 +117,13 @@ export const STAGE3_COACH_SCHEMA: Schema = {
           category: {
             type: Type.STRING,
             description:
-              'false_friend | preposition_calque | tense_aspect | null_subject | run_on_syntax | phonetic_schwa | phonetic_th_h | syllable_stress',
+              'false_friend | preposition_calque | tense_aspect | null_subject | run_on_syntax | article_omission | word_order_calque | punctuation_comma | phonetic_schwa | phonetic_th_h | syllable_stress (phonetic_* and syllable_stress are FORBIDDEN on Writing tasks)',
           },
-          whatYouUsed: { type: Type.STRING },
+          whatYouUsed: {
+            type: Type.STRING,
+            description:
+              'EXACT verbatim substring copied character-for-character from candidate submission ONLY (NEVER quote prompt words the student did not write, NEVER flag correct phrases, NEVER put meta-descriptions here)',
+          },
           naturalUpgrade: { type: Type.STRING },
           ruleIt: { type: Type.STRING },
           ruleEn: { type: Type.STRING },

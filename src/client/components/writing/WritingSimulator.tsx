@@ -60,6 +60,11 @@ export default function WritingSimulator({
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
   const [showB2Toolkit, setShowB2Toolkit] = useState(false);
   const resultRef = useRef<HTMLDivElement | null>(null);
+  const latestCheckpointRef = useRef<{
+    moduleKind: 'writing';
+    label: string;
+    state: Record<string, unknown>;
+  } | null>(null);
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
   const [activeCheckpointData, setActiveCheckpointData] = useState<{
     label: string;
@@ -99,10 +104,15 @@ export default function WritingSimulator({
           updatedAt: cpRes.checkpoint.updatedAt || '',
         });
       }
-      if (saved && saved.drafts && Object.keys(saved.drafts as object).length > 0) {
+      if (
+        saved &&
+        ((saved.drafts && Object.keys(saved.drafts as object).length > 0) ||
+          (saved.evaluations && Object.keys(saved.evaluations as object).length > 0))
+      ) {
         setDrafts((saved.drafts as Record<string, string>) || {});
         setLockedTasks((saved.lockedTasks as Record<string, boolean>) || {});
         setCheckedDirectives((saved.checkedDirectives as Record<string, boolean>) || {});
+        setEvaluations((saved.evaluations as Record<string, MultiAgentEvaluation>) || {});
         const sIdx = typeof saved.taskIdx === 'number' ? saved.taskIdx : 0;
         setTaskIdx(sIdx);
         if (typeof saved.secondsLeft === 'number') {
@@ -168,34 +178,45 @@ export default function WritingSimulator({
     });
   }
 
-  // Auto-save Writing drafts, directive checkboxes, and countdown timer to SQLite
+  // Auto-save Writing drafts, evaluations, directive checkboxes, and countdown timer (and flush on unmount)
   useEffect(() => {
     if (!hydrated || !tasks.length) return;
     const nonEmptyCount = Object.values(drafts).filter((d) => d && d.trim().length > 0).length;
-    if (nonEmptyCount === 0) return;
+    const gradedCount = Object.keys(evaluations).length;
+    if (nonEmptyCount === 0 && gradedCount === 0) {
+      latestCheckpointRef.current = null;
+      return;
+    }
 
     const buildPayload = () => ({
       moduleKind: 'writing' as const,
-      label: `TOEIC Writing ${mode === 'mock' ? 'Mock' : 'Studio'} (Q${
+      label: `TOEIC Writing ${mode === 'mock' ? 'Mock' : mode === 'mini' ? 'Mini' : 'Studio'} (Q${
         tasks[taskIdx]?.questionNumber || 1
-      } • ${nonEmptyCount} draft${nonEmptyCount > 1 ? 's' : ''} saved)`,
+      } • ${nonEmptyCount} draft${nonEmptyCount !== 1 ? 's' : ''}, ${gradedCount} graded)`,
       state: {
         routeMeta: { mode, testNumber, qNum: tasks[taskIdx]?.questionNumber || 1 },
         taskIdx,
         drafts,
         lockedTasks,
         checkedDirectives,
+        evaluations,
         secondsLeft: secondsLeftRef.current,
       },
     });
 
+    latestCheckpointRef.current = buildPayload();
+
     const t = setTimeout(() => {
-      clientApi.saveCheckpoint(sessionKey, buildPayload()).catch(() => {});
+      const payload = buildPayload();
+      latestCheckpointRef.current = null;
+      clientApi.saveCheckpoint(sessionKey, payload).catch(() => {});
     }, 800);
 
     const handleHide = () => {
       if (document.visibilityState === 'hidden') {
-        clientApi.saveCheckpoint(sessionKey, buildPayload(), true).catch(() => {});
+        const payload = buildPayload();
+        latestCheckpointRef.current = null;
+        clientApi.saveCheckpoint(sessionKey, payload, true).catch(() => {});
       }
     };
     document.addEventListener('visibilitychange', handleHide);
@@ -204,7 +225,16 @@ export default function WritingSimulator({
       clearTimeout(t);
       document.removeEventListener('visibilitychange', handleHide);
     };
-  }, [hydrated, tasks, taskIdx, drafts, lockedTasks, checkedDirectives, mode, testNumber, sessionKey]);
+  }, [hydrated, tasks, taskIdx, drafts, lockedTasks, checkedDirectives, evaluations, mode, testNumber, sessionKey]);
+
+  useEffect(() => {
+    return () => {
+      if (latestCheckpointRef.current) {
+        clientApi.saveCheckpoint(sessionKey, latestCheckpointRef.current, true).catch(() => {});
+        latestCheckpointRef.current = null;
+      }
+    };
+  }, [sessionKey]);
 
   // Live zero-cost Stage 0 metrics as user types!
   const liveStage0 = useMemo(() => {
@@ -215,6 +245,32 @@ export default function WritingSimulator({
       mandatoryWords: activeTask.mandatoryWords,
     });
   }, [activeTask, currentText]);
+
+  async function persistWritingCompositeScore(nextEvaluations: Record<string, MultiAgentEvaluation>) {
+    if (mode !== 'mini' && mode !== 'mock') return;
+    const list = Object.values(nextEvaluations);
+    if (!list.length) return;
+    const scaledScore = rubricToScaled200(
+      list.map((ev) => ({
+        rubricScore: ev.stage2.finalRubricScore,
+        maxRubricScore: ev.stage2.maxRubricScore,
+        weight: getWritingTaskWeight(ev.questionNumber),
+      }))
+    );
+    const rawScore = Number(
+      list.reduce((acc, ev) => acc + ev.stage2.finalRubricScore, 0).toFixed(2)
+    );
+    const maxRawScore = tasks.reduce((acc, t) => acc + t.maxRubricScore, 0) || 28;
+    await clientApi
+      .submitWritingAttempt({
+        mode,
+        testNumber,
+        scaledScore,
+        rawScore,
+        maxRawScore,
+      })
+      .catch(() => {});
+  }
 
   async function handleSubmitWriting() {
     if (!activeTask) return;
@@ -229,7 +285,9 @@ export default function WritingSimulator({
       if (mode === 'mock' && (activeTask.questionNumber === 6 || activeTask.questionNumber === 7)) {
         setLockedTasks((prev) => ({ ...prev, [activeTask.id]: true }));
       }
-      setEvaluations((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
+      const nextEvaluations = { ...evaluations, [activeTask.id]: res.evaluation };
+      setEvaluations(nextEvaluations);
+      await persistWritingCompositeScore(nextEvaluations);
       onAttemptSaved();
       setTimeout(() => {
         resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -241,23 +299,55 @@ export default function WritingSimulator({
     }
   }
 
+  async function handleScoreAllDrafts() {
+    const pendingTasks = tasks.filter((t) => {
+      const d = (drafts[t.id] || '').trim();
+      const wc = d ? d.split(/\s+/).length : 0;
+      return wc >= 2 && !evaluations[t.id];
+    });
+    if (!pendingTasks.length) return;
+    setGrading(true);
+    setErrorMsg('');
+    try {
+      const nextEvaluations = { ...evaluations };
+      for (const t of pendingTasks) {
+        const res = await clientApi.evaluateWriting({
+          taskId: t.id,
+          text: drafts[t.id] || '',
+          isFullMock: mode === 'mock',
+        });
+        nextEvaluations[t.id] = res.evaluation;
+      }
+      setEvaluations(nextEvaluations);
+      await persistWritingCompositeScore(nextEvaluations);
+      onAttemptSaved();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Batch writing evaluation failed.');
+    } finally {
+      setGrading(false);
+    }
+  }
+
   async function handleExitWithSave() {
+    latestCheckpointRef.current = null;
     const nonEmptyCount = Object.values(drafts).filter((d) => d && d.trim().length > 0).length;
-    if (hydrated && tasks.length && nonEmptyCount > 0) {
+    const gradedCount = Object.keys(evaluations).length;
+    if (hydrated && tasks.length && (nonEmptyCount > 0 || gradedCount > 0)) {
       await clientApi
         .saveCheckpoint(
           sessionKey,
           {
             moduleKind: 'writing',
-            label: `TOEIC Writing ${mode === 'mock' ? 'Mock' : 'Studio'} (Q${
+            label: `TOEIC Writing ${mode === 'mock' ? 'Mock' : mode === 'mini' ? 'Mini' : 'Studio'} (Q${
               tasks[taskIdx]?.questionNumber || 1
-            } • ${nonEmptyCount} draft${nonEmptyCount > 1 ? 's' : ''} saved)`,
+            } • ${nonEmptyCount} draft${nonEmptyCount !== 1 ? 's' : ''}, ${gradedCount} graded)`,
             state: {
               routeMeta: { mode, testNumber, qNum: tasks[taskIdx]?.questionNumber || 1 },
               taskIdx,
               drafts,
               lockedTasks,
               checkedDirectives,
+              evaluations,
               secondsLeft: secondsLeftRef.current,
             },
           },
@@ -327,6 +417,7 @@ export default function WritingSimulator({
             setDrafts({});
             setLockedTasks({});
             setCheckedDirectives({});
+            setEvaluations({});
             setTaskIdx(0);
             if (tasks[0]) setSecondsLeft(tasks[0].allocatedMinutes * 60);
           }
@@ -356,27 +447,50 @@ export default function WritingSimulator({
       )
     : null;
 
+  const ungradedDraftCount = tasks.filter((t) => {
+    const d = (drafts[t.id] || '').trim();
+    const wc = d ? d.split(/\s+/).length : 0;
+    return wc >= 2 && !evaluations[t.id];
+  }).length;
+
   return (
     <div className="max-w-4xl mx-auto space-y-5">
-      {mode !== 'practice' && evalList.length > 0 && (
+      {mode !== 'practice' && (evalList.length > 0 || ungradedDraftCount > 0) && (
         <div className="ios-card p-4 bg-[#5856D6]/[0.08] border-[#5856D6]/25 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm font-semibold">
           <span>
             {mode === 'mini' ? 'Writing 3-Task Mini-Test' : 'Full 8-Task Writing Mock'}:{' '}
             <strong>
               {evalList.length}/{tasks.length} graded
-            </strong>{' '}
-            • Running Composite Score:{' '}
-            <strong className="text-[#5856D6] tabular-nums">{compositeWriting200}/200</strong>
+            </strong>
+            {compositeWriting200 !== null && (
+              <>
+                {' '}
+                • Running Composite Score:{' '}
+                <strong className="text-[#5856D6] tabular-nums">{compositeWriting200}/200</strong>
+              </>
+            )}
           </span>
-          {taskIdx + 1 < tasks.length && (
-            <button
-              type="button"
-              onClick={() => switchTask(taskIdx + 1)}
-              className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
-            >
-              Next Task →
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {ungradedDraftCount > 0 && (
+              <button
+                type="button"
+                disabled={grading}
+                onClick={handleScoreAllDrafts}
+                className="ios-btn-secondary text-xs px-3 py-1.5 min-h-[34px]"
+              >
+                {grading ? 'Grading...' : `Score All Drafts (${ungradedDraftCount})`}
+              </button>
+            )}
+            {taskIdx + 1 < tasks.length && (
+              <button
+                type="button"
+                onClick={() => switchTask(taskIdx + 1)}
+                className="ios-btn-primary text-xs px-3.5 py-1.5 min-h-[34px]"
+              >
+                Next Task →
+              </button>
+            )}
+          </div>
         </div>
       )}
       {/* Top Bar & 8-Task Switcher */}

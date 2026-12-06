@@ -109,7 +109,12 @@ export default function SpeakingSimulator({
       if (sumRes.summary) {
         setPastSummary(sumRes.summary);
       }
-      const savedQNum = cpRes.checkpoint?.state?.qNum as number | undefined;
+      const savedState = cpRes.checkpoint?.state as Record<string, unknown> | undefined;
+      const savedQNum = savedState?.qNum as number | undefined;
+      const savedEvals = (savedState?.sessionEvals as Record<string, MultiAgentEvaluation>) || {};
+      if (Object.keys(savedEvals).length > 0) {
+        setSessionEvals(savedEvals);
+      }
       if (cpRes.checkpoint) {
         setActiveCheckpointData({
           label: cpRes.checkpoint.label || 'In-Progress Speaking Session',
@@ -118,7 +123,11 @@ export default function SpeakingSimulator({
       }
       const targetQ = savedQNum || initialQuestionNumber;
       const foundIdx = list.findIndex((t) => t.questionNumber === targetQ);
-      if (foundIdx >= 0) setTaskIdx(foundIdx);
+      const startIdx = foundIdx >= 0 ? foundIdx : 0;
+      setTaskIdx(startIdx);
+      if (list[startIdx] && savedEvals[list[startIdx].id]) {
+        setEvaluation(savedEvals[list[startIdx].id]);
+      }
     });
     return () => {
       sequenceGenRef.current++;
@@ -160,10 +169,12 @@ export default function SpeakingSimulator({
     stopTakePlayback();
     recorderRef.current?.cancel();
     recorderRef.current = null;
-    setTaskIdx(Math.max(0, Math.min(tasks.length - 1, nextIdx)));
+    const bounded = Math.max(0, Math.min(tasks.length - 1, nextIdx));
+    setTaskIdx(bounded);
     setPhase('idle');
     setRecording(null);
-    setEvaluation(null);
+    const nextTask = tasks[bounded];
+    setEvaluation(nextTask ? sessionEvals[nextTask.id] || null : null);
     setShowRefAnswer(false);
     setErrorMsg('');
   }
@@ -303,7 +314,46 @@ export default function SpeakingSimulator({
         isFullMock: mode === 'mock',
       });
       setEvaluation(res.evaluation);
-      setSessionEvals((prev) => ({ ...prev, [activeTask.id]: res.evaluation }));
+      const nextSessionEvals = { ...sessionEvals, [activeTask.id]: res.evaluation };
+      setSessionEvals(nextSessionEvals);
+
+      if (mode === 'mini' || mode === 'mock') {
+        const evalArr = Object.values(nextSessionEvals);
+        const scaledScore = rubricToScaled200(
+          evalArr.map((ev) => ({
+            rubricScore: ev.stage2.finalRubricScore,
+            maxRubricScore: ev.stage2.maxRubricScore,
+            weight: getSpeakingTaskWeight(ev.questionNumber),
+          }))
+        );
+        const rawScore = Number(
+          evalArr.reduce((acc, ev) => acc + ev.stage2.finalRubricScore, 0).toFixed(2)
+        );
+        const maxRawScore = tasks.reduce((acc, t) => acc + t.maxRubricScore, 0) || 33;
+        await Promise.all([
+          clientApi
+            .submitSpeakingAttempt({
+              mode,
+              testNumber,
+              scaledScore,
+              rawScore,
+              maxRawScore,
+            })
+            .catch(() => {}),
+          clientApi
+            .saveCheckpoint(sessionKey, {
+              moduleKind: 'speaking',
+              label: `TOEIC Speaking ${mode === 'mock' ? 'Mock' : 'Mini'} (${evalArr.length}/${tasks.length} graded • ${scaledScore}/200)`,
+              state: {
+                routeMeta: { mode, testNumber, qNum: activeTask.questionNumber },
+                qNum: activeTask.questionNumber,
+                sessionEvals: nextSessionEvals,
+              },
+            })
+            .catch(() => {}),
+        ]);
+      }
+
       onAttemptSaved();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Evaluation failed.');
@@ -372,6 +422,8 @@ export default function SpeakingSimulator({
           if (activeCheckpointData) {
             await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
             setActiveCheckpointData(null);
+            setSessionEvals({});
+            setEvaluation(null);
             setTaskIdx(0);
           }
           setInBriefing(false);

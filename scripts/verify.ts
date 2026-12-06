@@ -34,6 +34,11 @@ import {
   runSpeakingStage0Preflight,
   runWritingStage0Preflight,
 } from '../src/lib/agents/stage0Preflight';
+import {
+  isVerbatimCandidateSpan,
+  sanitizeWritingStage2Report,
+  sanitizeWritingStage3Report,
+} from '../src/lib/agents/writingSanitizer';
 import { EXAMINER_STATIC_SYSTEM_PROMPT } from '../src/lib/agents/prompts/examinerPrompt';
 import { AUDITOR_STATIC_SYSTEM_PROMPT } from '../src/lib/agents/prompts/auditorPrompt';
 import { ITALIAN_COACH_STATIC_SYSTEM_PROMPT } from '../src/lib/agents/prompts/italianCoachPrompt';
@@ -487,6 +492,186 @@ try {
     body: JSON.stringify({ taskId: 'spk-mini-t3-q1', audioBase64: '', durationSec: 0.2 }),
   });
   assert.notEqual(spkEvalRes.status, 404, 'Speaking Mini-Test task must not return 404 Not Found');
+
+  // 9. Regression Check: Writing Sanitizer blocks unused prompt words, correct-phrase flags & Speaking stress critiques
+  const friendEssay =
+    'From my perspective automated translation tools don’t make learning foreign languages unnecessary because most of them make many mistakes and probably you can use one of these methods to write an email or a message, but if you work as international business professional, you will certainly need to speak fluently the language when you attend a business meeting or event. In addition to this reason, I personally believe that it’s extremely important to learn new languages, especially if it’s a very common and popular language like English or Spanish.';
+
+  assert.equal(isVerbatimCandidateSpan(friendEssay, 'eventually (implied in prompt)'), false);
+  assert.equal(isVerbatimCandidateSpan(friendEssay, 'eventually'), false);
+  assert.equal(
+    isVerbatimCandidateSpan(
+      friendEssay,
+      "attend a business meeting (correct here, but students often confuse 'attend' with 'wait for')"
+    ),
+    false
+  );
+  assert.equal(isVerbatimCandidateSpan(friendEssay, 'work as international business professional'), true);
+  assert.equal(isVerbatimCandidateSpan(friendEssay, 'speak fluently the language'), true);
+
+  const sanitizedStage2 = sanitizeWritingStage2Report(
+    {
+      auditStatus: 'APPROVED',
+      agent1Critique: [],
+      scoreDelta: 0,
+      finalRubricScore: 3.5,
+      maxRubricScore: 5,
+      verifiedErrors: [
+        {
+          span: 'eventually',
+          issueType: 'vocabulary',
+          fix: 'ultimately',
+          severity: 'minor',
+        },
+        {
+          span: 'work as international business professional',
+          issueType: 'grammar',
+          fix: 'work as an international business professional',
+          severity: 'moderate',
+        },
+        {
+          span: 'speak fluently the language',
+          issueType: 'grammar',
+          fix: 'speak the language fluently',
+          severity: 'moderate',
+        },
+      ],
+      calibrationRationale: 'Express mini-essay meets length and clarity.',
+      escalatedTieBreaker: false,
+    },
+    friendEssay
+  );
+  assert.equal(sanitizedStage2.verifiedErrors.length, 2, 'Unused prompt word must be purged from Stage 2');
+
+  const sanitizedStage3 = sanitizeWritingStage3Report(
+    {
+      italianL1Traps: [
+        {
+          category: 'run_on_syntax',
+          whatYouUsed: "run-on sentence linked with 'because' and 'and', creating an overly long clause",
+          naturalUpgrade: 'use shorter sentences',
+          ruleIt: 'Spezza le frasi.',
+          ruleEn: 'Split sentences.',
+        },
+        {
+          category: 'false_friend',
+          whatYouUsed: 'eventually (implied in prompt)',
+          naturalUpgrade: 'ultimately / in the long run',
+          ruleIt: 'Falso amico.',
+          ruleEn: 'False friend.',
+        },
+        {
+          category: 'preposition_calque',
+          whatYouUsed: "attend a business meeting (correct here, but students often confuse 'attend' with 'wait for')",
+          naturalUpgrade: 'participate in / attend',
+          ruleIt: 'Attend = partecipare.',
+          ruleEn: 'Attend = participate.',
+        },
+        {
+          category: 'syllable_stress',
+          whatYouUsed: 'common and popular language like English or Spanish',
+          naturalUpgrade: 'widely spoken global language',
+          ruleIt: "Fai attenzione all'accento tonico.",
+          ruleEn: 'Watch syllable stress.',
+        },
+      ],
+      sideBySideUpgrade: {
+        originalSummary: 'Summary',
+        polimiReadyVersion: 'Polished version',
+        whyItScoresHigherIt: 'Meglio.',
+        whyItScoresHigherEn: 'Better.',
+      },
+      speakingPracticeScript: 'Summary',
+      microDrill60s: {
+        focus: 'Eliminating run-ons',
+        challengePrompt: 'Record or read aloud a 60-second response explaining why AI cannot replace human negotiation.',
+        modelAnswer: 'Model fix.',
+      },
+    },
+    sanitizedStage2,
+    friendEssay
+  );
+
+  assert.equal(
+    sanitizedStage3.italianL1Traps.some((t) => /eventually|correct here|syllable_stress/i.test(`${t.category} ${t.whatYouUsed}`)),
+    false,
+    'Hallucinated prompt words, correct-usage cards, and syllable_stress must be stripped on Writing'
+  );
+  assert.equal(
+    sanitizedStage3.italianL1Traps.length,
+    2,
+    'Real verbatim Stage 2 writing errors must backfill into Stage 3 cards'
+  );
+  assert.ok(
+    !/record or read aloud/i.test(sanitizedStage3.microDrill60s.challengePrompt),
+    'Writing micro-drill must never ask to record or read aloud'
+  );
+
+  // 10. Regression Check: 4-Skills Mini (L + R + S + W) distinct section keys & combined /1390 sum
+  const listenMiniQs = assembleLrTest(lrGroups, { testNumber: 5, preset: 'listening_mini10' }).flatMap((g) => g.questions);
+  const readMiniQs = assembleLrTest(lrGroups, { testNumber: 5, preset: 'reading_mini10' }).flatMap((g) => g.questions);
+  const listenAns = Object.fromEntries(listenMiniQs.map((q) => [q.id, q.correctIndex]));
+  const readAns = Object.fromEntries(readMiniQs.slice(0, 8).map((q) => [q.id, q.correctIndex]));
+
+  const lSub = await (
+    await fetch(`http://127.0.0.1:${apiPort}/api/lr/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'mini', testNumber: 5, preset: 'listening_mini10', answers: listenAns, questions: listenMiniQs }),
+    })
+  ).json() as { partKey: string; listeningScaled: number };
+  assert.equal(lSub.partKey, 'LR_LISTEN_MINI10_TEST_5');
+
+  const rSub = await (
+    await fetch(`http://127.0.0.1:${apiPort}/api/lr/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'mini', testNumber: 5, preset: 'reading_mini10', answers: readAns, questions: readMiniQs }),
+    })
+  ).json() as { partKey: string; readingScaled: number };
+  assert.equal(rSub.partKey, 'LR_READ_MINI10_TEST_5');
+
+  await fetch(`http://127.0.0.1:${apiPort}/api/speaking/submit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'mini', testNumber: 5, scaledScore: 160, rawScore: 13.5, maxRawScore: 17 }),
+  });
+  await fetch(`http://127.0.0.1:${apiPort}/api/writing/submit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'mini', testNumber: 5, scaledScore: 150, rawScore: 9.5, maxRawScore: 12 }),
+  });
+
+  const lSum = await getJson('/api/attempts/summary?partKey=LR_LISTEN_MINI10_TEST_5');
+  const rSum = await getJson('/api/attempts/summary?partKey=LR_READ_MINI10_TEST_5');
+  const sSum = await getJson('/api/attempts/summary?partKey=SPK_MINI_TEST_5');
+  const wSum = await getJson('/api/attempts/summary?partKey=WRT_MINI_TEST_5');
+  assert.equal((lSum.summary as { lastScore: number }).lastScore, lSub.listeningScaled);
+  assert.equal((rSum.summary as { lastScore: number }).lastScore, rSub.readingScaled);
+  assert.equal((sSum.summary as { lastScore: number }).lastScore, 160);
+  assert.equal((wSum.summary as { lastScore: number }).lastScore, 150);
+
+  const compSub = await (
+    await fetch(`http://127.0.0.1:${apiPort}/api/complete/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        testNumber: 5,
+        variant: 'mini30',
+        lrScore: lSub.listeningScaled + rSub.readingScaled,
+        listeningScaled: lSub.listeningScaled,
+        readingScaled: rSub.readingScaled,
+        speakingScore: 160,
+        writingScore: 150,
+        tengScore: 0,
+      }),
+    })
+  ).json() as { combinedScaled: number };
+  assert.equal(compSub.combinedScaled, lSub.listeningScaled + rSub.readingScaled + 160 + 150);
+
+  db.prepare(
+    "DELETE FROM exam_attempts WHERE part_key IN ('LR_LISTEN_MINI10_TEST_5','LR_READ_MINI10_TEST_5','SPK_MINI_TEST_5','WRT_MINI_TEST_5','FULL_MINI30_TEST_5')"
+  ).run();
 } finally {
   apiSrv.close();
 }

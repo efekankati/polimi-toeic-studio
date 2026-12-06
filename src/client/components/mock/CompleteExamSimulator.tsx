@@ -10,8 +10,18 @@ import {
   Award,
   ChevronRight,
   ChevronLeft,
+  Loader2,
 } from 'lucide-react';
-import type { AppSettings } from '../../../shared/types';
+import type {
+  AppSettings,
+  LRStimulusGroup,
+  MultiAgentEvaluation,
+} from '../../../shared/types';
+import {
+  getSpeakingTaskWeight,
+  getWritingTaskWeight,
+  rubricToScaled200,
+} from '../../../shared/etsScoring';
 import { clientApi, type TestAttemptSummary } from '../../utils/api';
 import TestBriefingCard from '../common/TestBriefingCard';
 import LrSimulator from '../lr/LrSimulator';
@@ -67,9 +77,13 @@ export default function CompleteExamSimulator({
   const [inBriefing, setInBriefing] = useState(!skipBriefing);
   const [activeSection, setActiveSection] = useState<SectionId>(isMini30 ? 'listening' : 'lr');
   const [pastSummary, setPastSummary] = useState<TestAttemptSummary | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const [finishStatus, setFinishStatus] = useState('');
   const [completedReport, setCompletedReport] = useState<{
     combinedScaled: number;
     lrScore: number;
+    listeningScaled: number;
+    readingScaled: number;
     speakingScore: number;
     writingScore: number;
     tengScore: number;
@@ -88,48 +102,281 @@ export default function CompleteExamSimulator({
 
   const currentIdx = sections.findIndex((s) => s.id === activeSection);
 
-  async function handleFinishCompleteExam() {
-    const [lrSum, spkSum, wrtSum, tengSum] = await Promise.all([
-      clientApi
-        .getAttemptSummary(isMini30 ? `LR_MINI_TEST_${testNumber}` : `LR_MOCK_TEST_${testNumber}`)
-        .catch(() => ({ summary: null })),
-      clientApi
-        .getAttemptSummary(isMini30 ? `SPK_MINI_TEST_${testNumber}` : `SPK_MOCK_TEST_${testNumber}`)
-        .catch(() => ({ summary: null })),
-      clientApi
-        .getAttemptSummary(isMini30 ? `WRT_MINI_TEST_${testNumber}` : `WRT_MOCK_TEST_${testNumber}`)
-        .catch(() => ({ summary: null })),
-      isMini30
-        ? Promise.resolve({ summary: null })
-        : clientApi.getAttemptSummary(`TENG_TEST_${testNumber}`).catch(() => ({ summary: null })),
+  async function finalizeLrSectionFromCheckpointIfNeeded(params: {
+    checkpointKey: string;
+    summaryKey: string;
+    mode: 'mini' | 'mock';
+    preset: string;
+  }): Promise<{
+    listeningScaled: number | null;
+    readingScaled: number | null;
+    totalScaled: number;
+    hasAttempt: boolean;
+  }> {
+    const cpRes = await clientApi
+      .getCheckpoint(params.checkpointKey)
+      .catch(() => ({ checkpoint: null }));
+    const cpState = cpRes.checkpoint?.state as Record<string, unknown> | undefined;
+    const cpGroups = (cpState?.groups as LRStimulusGroup[]) || [];
+    const cpAnswers = (cpState?.answers as Record<string, number>) || {};
+
+    if (cpGroups.length > 0 && Object.keys(cpAnswers).length > 0) {
+      const questions = cpGroups.flatMap((g) => g.questions);
+      if (questions.length > 0) {
+        const sub = await clientApi.submitLrAttempt({
+          mode: params.mode,
+          testNumber,
+          preset: params.preset,
+          answers: cpAnswers,
+          questions: questions as unknown as Array<Record<string, unknown>>,
+        });
+        await clientApi.deleteCheckpoint(params.checkpointKey).catch(() => {});
+        return {
+          listeningScaled: sub.listeningScaled,
+          readingScaled: sub.readingScaled,
+          totalScaled: sub.totalScaled,
+          hasAttempt: true,
+        };
+      }
+    }
+
+    const sumRes = await clientApi
+      .getAttemptSummary(params.summaryKey)
+      .catch(() => ({ summary: null }));
+    if (sumRes.summary) {
+      return {
+        listeningScaled: sumRes.summary.listeningScaled ?? null,
+        readingScaled: sumRes.summary.readingScaled ?? null,
+        totalScaled: sumRes.summary.lastScore || 0,
+        hasAttempt: true,
+      };
+    }
+
+    return {
+      listeningScaled: null,
+      readingScaled: null,
+      totalScaled: 0,
+      hasAttempt: false,
+    };
+  }
+
+  async function finalizeSpeakingScore(): Promise<number> {
+    const spkMode = isMini30 ? 'mini' : 'mock';
+    const spkSummaryKey = isMini30 ? `SPK_MINI_TEST_${testNumber}` : `SPK_MOCK_TEST_${testNumber}`;
+    const spkSessionKey = `speaking_${spkMode}_t${testNumber}`;
+
+    const [sumRes, cpRes] = await Promise.all([
+      clientApi.getAttemptSummary(spkSummaryKey).catch(() => ({ summary: null })),
+      clientApi.getCheckpoint(spkSessionKey).catch(() => ({ checkpoint: null })),
     ]);
 
-    const lrScore = lrSum.summary?.lastScore || 0;
-    const listeningScaled = lrSum.summary?.listeningScaled ?? null;
-    const readingScaled = lrSum.summary?.readingScaled ?? null;
-    const speakingScore = spkSum.summary?.lastScore || 0;
-    const writingScore = wrtSum.summary?.lastScore || 0;
-    const tengScore = tengSum.summary?.lastScore || 0;
+    const cpEvals = (cpRes.checkpoint?.state?.sessionEvals as Record<string, MultiAgentEvaluation>) || {};
+    const evalArr = Object.values(cpEvals);
+    if (evalArr.length > 0) {
+      const computed = rubricToScaled200(
+        evalArr.map((ev) => ({
+          rubricScore: ev.stage2.finalRubricScore,
+          maxRubricScore: ev.stage2.maxRubricScore,
+          weight: getSpeakingTaskWeight(ev.questionNumber),
+        }))
+      );
+      const rawScore = Number(
+        evalArr.reduce((acc, ev) => acc + ev.stage2.finalRubricScore, 0).toFixed(2)
+      );
+      await clientApi
+        .submitSpeakingAttempt({
+          mode: spkMode,
+          testNumber,
+          scaledScore: computed,
+          rawScore,
+          maxRawScore: isMini30 ? 17 : 35,
+        })
+        .catch(() => {});
+      return computed;
+    }
 
-    const res = await clientApi.submitCompleteAttempt({
-      testNumber,
-      variant,
-      lrScore,
-      listeningScaled,
-      readingScaled,
-      speakingScore,
-      writingScore,
-      tengScore,
+    return sumRes.summary?.lastScore || 0;
+  }
+
+  async function finalizeWritingScore(): Promise<number> {
+    const wrtMode = isMini30 ? 'mini' : 'mock';
+    const wrtSummaryKey = isMini30 ? `WRT_MINI_TEST_${testNumber}` : `WRT_MOCK_TEST_${testNumber}`;
+    const wrtSessionKey = `writing_${wrtMode}_t${testNumber}`;
+
+    // Wait briefly so any unmount checkpoint flush from WritingSimulator lands first
+    await new Promise((r) => setTimeout(r, 150));
+
+    const [sumRes, cpRes, bankRes] = await Promise.all([
+      clientApi.getAttemptSummary(wrtSummaryKey).catch(() => ({ summary: null })),
+      clientApi.getCheckpoint(wrtSessionKey).catch(() => ({ checkpoint: null })),
+      clientApi.getWritingBank(testNumber, wrtMode).catch(() => ({ tasks: [] })),
+    ]);
+
+    const cpState = cpRes.checkpoint?.state as Record<string, unknown> | undefined;
+    const drafts = (cpState?.drafts as Record<string, string>) || {};
+    const evaluations: Record<string, MultiAgentEvaluation> = {
+      ...((cpState?.evaluations as Record<string, MultiAgentEvaluation>) || {}),
+    };
+
+    const rawTasks = bankRes.tasks || [];
+    const taskList =
+      wrtMode === 'mini'
+        ? rawTasks.filter((t) => [1, 6, 8].includes(t.questionNumber))
+        : rawTasks;
+
+    // Auto-grade any non-empty written drafts the candidate forgot to click "Verify & Score" on!
+    const ungradedTasks = taskList.filter((t) => {
+      const text = (drafts[t.id] || '').trim();
+      const wc = text ? text.split(/\s+/).length : 0;
+      return wc >= 2 && !evaluations[t.id];
     });
 
-    setCompletedReport({
-      combinedScaled: res.combinedScaled,
-      lrScore,
-      speakingScore,
-      writingScore,
-      tengScore,
-    });
-    onAttemptSaved();
+    if (ungradedTasks.length > 0 && settings.hasApiKey) {
+      for (let i = 0; i < ungradedTasks.length; i++) {
+        const t = ungradedTasks[i];
+        setFinishStatus(
+          `Grading remaining Writing task ${i + 1} of ${ungradedTasks.length} (Q${t.questionNumber})...`
+        );
+        try {
+          const res = await clientApi.evaluateWriting({
+            taskId: t.id,
+            text: drafts[t.id] || '',
+            isFullMock: wrtMode === 'mock',
+          });
+          evaluations[t.id] = res.evaluation;
+        } catch {
+          // Keep going if one draft fails Stage 0 or network
+        }
+      }
+    }
+
+    const evalArr = Object.values(evaluations);
+    if (evalArr.length > 0) {
+      const computed = rubricToScaled200(
+        evalArr.map((ev) => ({
+          rubricScore: ev.stage2.finalRubricScore,
+          maxRubricScore: ev.stage2.maxRubricScore,
+          weight: getWritingTaskWeight(ev.questionNumber),
+        }))
+      );
+      const rawScore = Number(
+        evalArr.reduce((acc, ev) => acc + ev.stage2.finalRubricScore, 0).toFixed(2)
+      );
+      const maxRawScore = taskList.reduce((acc, t) => acc + t.maxRubricScore, 0) || 28;
+      await Promise.all([
+        clientApi
+          .submitWritingAttempt({
+            mode: wrtMode,
+            testNumber,
+            scaledScore: computed,
+            rawScore,
+            maxRawScore,
+          })
+          .catch(() => {}),
+        cpState
+          ? clientApi
+              .saveCheckpoint(wrtSessionKey, {
+                moduleKind: 'writing',
+                label: `TOEIC Writing ${wrtMode === 'mock' ? 'Mock' : 'Mini'} (${evalArr.length}/${taskList.length} graded • ${computed}/200)`,
+                state: {
+                  ...cpState,
+                  evaluations,
+                },
+              })
+              .catch(() => {})
+          : Promise.resolve(),
+      ]);
+      return computed;
+    }
+
+    return sumRes.summary?.lastScore || 0;
+  }
+
+  async function handleFinishCompleteExam() {
+    if (finishing) return;
+    setFinishing(true);
+    setFinishStatus('Aggregating Listening, Reading, Speaking & Writing scores...');
+    try {
+      let listeningScaled = 0;
+      let readingScaled = 0;
+      let lrScore = 0;
+
+      if (isMini30) {
+        const [listenRes, readRes, legacyLr] = await Promise.all([
+          finalizeLrSectionFromCheckpointIfNeeded({
+            checkpointKey: `lr_listening_mini10_t${testNumber}`,
+            summaryKey: `LR_LISTEN_MINI10_TEST_${testNumber}`,
+            mode: 'mini',
+            preset: 'listening_mini10',
+          }),
+          finalizeLrSectionFromCheckpointIfNeeded({
+            checkpointKey: `lr_reading_mini10_t${testNumber}`,
+            summaryKey: `LR_READ_MINI10_TEST_${testNumber}`,
+            mode: 'mini',
+            preset: 'reading_mini10',
+          }),
+          clientApi
+            .getAttemptSummary(`LR_MINI_TEST_${testNumber}`)
+            .catch(() => ({ summary: null })),
+        ]);
+
+        listeningScaled =
+          listenRes.listeningScaled ??
+          (listenRes.hasAttempt ? listenRes.totalScaled : legacyLr.summary?.listeningScaled ?? 0);
+        readingScaled =
+          readRes.readingScaled ??
+          (readRes.hasAttempt ? readRes.totalScaled : legacyLr.summary?.readingScaled ?? 0);
+        lrScore = listeningScaled + readingScaled;
+      } else {
+        const fullLrRes = await finalizeLrSectionFromCheckpointIfNeeded({
+          checkpointKey: `lr_mock_t${testNumber}`,
+          summaryKey: `LR_MOCK_TEST_${testNumber}`,
+          mode: 'mock',
+          preset: 'full200',
+        });
+        listeningScaled = fullLrRes.listeningScaled ?? 0;
+        readingScaled = fullLrRes.readingScaled ?? 0;
+        lrScore =
+          fullLrRes.listeningScaled != null && fullLrRes.readingScaled != null
+            ? fullLrRes.listeningScaled + fullLrRes.readingScaled
+            : fullLrRes.totalScaled;
+      }
+
+      const [speakingScore, writingScore, tengSum] = await Promise.all([
+        finalizeSpeakingScore(),
+        finalizeWritingScore(),
+        isMini30
+          ? Promise.resolve({ summary: null })
+          : clientApi.getAttemptSummary(`TENG_TEST_${testNumber}`).catch(() => ({ summary: null })),
+      ]);
+
+      const tengScore = tengSum.summary?.lastScore || 0;
+
+      const res = await clientApi.submitCompleteAttempt({
+        testNumber,
+        variant,
+        lrScore,
+        listeningScaled,
+        readingScaled,
+        speakingScore,
+        writingScore,
+        tengScore,
+      });
+
+      setCompletedReport({
+        combinedScaled: res.combinedScaled,
+        lrScore,
+        listeningScaled,
+        readingScaled,
+        speakingScore,
+        writingScore,
+        tengScore,
+      });
+      onAttemptSaved();
+    } finally {
+      setFinishing(false);
+      setFinishStatus('');
+    }
   }
 
   if (inBriefing) {
@@ -173,7 +420,7 @@ export default function CompleteExamSimulator({
             ? [
                 'Balanced 30-minute sprint covering Listening, Reading, Speaking, and Writing in one session.',
                 'Each section saves its progress independently; tap Next Section in the top bar anytime.',
-                'Tap Start Test below when you are ready to begin Section 1 (Listening).',
+                'Tap Finish 4-Skills Mini at the end to automatically tally Listening + Reading + Speaking + Writing (/1390).',
               ]
             : [
                 'Includes all 4 Polimi & ETS exam categories in a single unified test edition.',
@@ -189,6 +436,7 @@ export default function CompleteExamSimulator({
   }
 
   if (completedReport) {
+    const swTotal = completedReport.speakingScore + completedReport.writingScore;
     return (
       <div className="max-w-2xl mx-auto ios-card p-6 sm:p-8 space-y-6 animate-fade-in">
         <div className="text-center space-y-2">
@@ -196,32 +444,56 @@ export default function CompleteExamSimulator({
             <Award className="w-8 h-8" />
           </div>
           <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Complete 4-Skills Exam • Test {testNumber}
+            {isMini30
+              ? `4-Skills Mini-Test (30m) • Test ${testNumber}`
+              : `Complete 4-Skills Exam • Test ${testNumber}`}
           </div>
-          <h2 className="text-2xl font-extrabold">Full Exam Suite Completed</h2>
+          <h2 className="text-2xl font-extrabold">
+            {isMini30 ? '4-Skills Mini Completed' : 'Full Exam Suite Completed'}
+          </h2>
           <div className="text-4xl font-black text-[#007AFF] tabular-nums">
-            {completedReport.combinedScaled} <span className="text-base font-semibold text-slate-400">/ 1390</span>
+            {completedReport.combinedScaled}{' '}
+            <span className="text-base font-semibold text-slate-400">/ 1390</span>
+          </div>
+          <div className="text-xs font-semibold text-slate-500 tabular-nums">
+            L&amp;R Subtotal: <strong>{completedReport.lrScore}/990</strong> (Polimi ≥ 785) • S&amp;W Subtotal:{' '}
+            <strong>{swTotal}/400</strong> (Polimi ≥ 310)
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
           <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
-            <div className="text-[11px] font-bold text-slate-500">L&amp;R</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">{completedReport.lrScore}/990</div>
+            <div className="text-[11px] font-bold text-slate-500">Listening</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {completedReport.listeningScaled}/495
+            </div>
+          </div>
+          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
+            <div className="text-[11px] font-bold text-slate-500">Reading</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {completedReport.readingScaled}/495
+            </div>
           </div>
           <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
             <div className="text-[11px] font-bold text-slate-500">Speaking</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">{completedReport.speakingScore}/200</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {completedReport.speakingScore}/200
+            </div>
           </div>
           <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
             <div className="text-[11px] font-bold text-slate-500">Writing</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">{completedReport.writingScore}/200</div>
-          </div>
-          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
-            <div className="text-[11px] font-bold text-slate-500">TENG</div>
-            <div className="text-lg font-extrabold tabular-nums mt-0.5">{completedReport.tengScore}/30</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {completedReport.writingScore}/200
+            </div>
           </div>
         </div>
+
+        {!isMini30 && (
+          <div className="p-3.5 rounded-2xl bg-[#F2F2F7] dark:bg-[#2C2C2E] flex items-center justify-between text-xs sm:text-sm font-bold">
+            <span className="text-slate-500">Polimi TENG Sprint (OFA ≥ 24/30)</span>
+            <span className="tabular-nums">{completedReport.tengScore}/30</span>
+          </div>
+        )}
 
         <button type="button" onClick={onBack} className="ios-btn-primary w-full">
           Return to Tests &amp; Mocks
@@ -274,7 +546,7 @@ export default function CompleteExamSimulator({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            disabled={currentIdx <= 0}
+            disabled={currentIdx <= 0 || finishing}
             onClick={() => setActiveSection(sections[currentIdx - 1].id)}
             className="ios-btn-secondary px-2.5 py-1.5 min-h-[34px] text-xs disabled:opacity-40"
             title="Previous Section"
@@ -284,6 +556,7 @@ export default function CompleteExamSimulator({
           {currentIdx < sections.length - 1 ? (
             <button
               type="button"
+              disabled={finishing}
               onClick={() => setActiveSection(sections[currentIdx + 1].id)}
               className="ios-btn-primary px-3 py-1.5 min-h-[34px] text-xs inline-flex items-center gap-1"
             >
@@ -293,15 +566,32 @@ export default function CompleteExamSimulator({
           ) : (
             <button
               type="button"
+              disabled={finishing}
               onClick={handleFinishCompleteExam}
               className="ios-btn-primary bg-[#34C759] hover:bg-[#28A745] px-3 py-1.5 min-h-[34px] text-xs inline-flex items-center gap-1"
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{isMini30 ? 'Finish 4-Skills Mini' : 'Finish Complete Exam'}</span>
+              {finishing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Scoring...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{isMini30 ? 'Finish 4-Skills Mini' : 'Finish Complete Exam'}</span>
+                </>
+              )}
             </button>
           )}
         </div>
       </div>
+
+      {finishing && finishStatus && (
+        <div className="ios-card p-3.5 bg-[#007AFF]/[0.08] border-[#007AFF]/25 flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-[#007AFF]">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>{finishStatus}</span>
+        </div>
+      )}
 
       {/* Active Category Simulator (starts immediately at Q1 with skipBriefing=true) */}
       {activeSection === 'listening' ? (
