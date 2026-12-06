@@ -194,6 +194,9 @@ export interface ItalianL1Trap {
     | 'tense_aspect'
     | 'null_subject'
     | 'run_on_syntax'
+    | 'article_omission'
+    | 'word_order_calque'
+    | 'punctuation_comma'
     | 'phonetic_schwa'
     | 'phonetic_th_h'
     | 'syllable_stress';
@@ -240,6 +243,7 @@ export interface MultiAgentEvaluation {
   fromCache: boolean;
   createdAt: string;
   scaledScore200: number; // Equivalent 0-200 section projection
+  submittedText?: string; // Exact candidate text for Writing evaluations
   stage0: Stage0Facts;
   stage1: Stage1ExaminerReport;
   stage2: Stage2AuditorReport;

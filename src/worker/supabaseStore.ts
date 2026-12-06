@@ -589,6 +589,7 @@ export function buildTestAttemptSummariesFromRows(
     const isTeng = key.startsWith('TENG');
     const isComplete = key.startsWith('FULL_COMPLETE') || key.startsWith('FULL_MINI30');
     const isSw = key.startsWith('SPK_') || key.startsWith('WRT_');
+    const isSingleLrHalf = key.startsWith('LR_LISTEN_') || key.startsWith('LR_READ_');
 
     const bestScaled = Math.max(...list.map((r) => Number(r.scaled_score || 0)));
     const bestRaw = Math.max(...list.map((r) => Number(r.raw_score || 0)));
@@ -620,6 +621,8 @@ export function buildTestAttemptSummariesFromRows(
         ? bestScore >= 1095
         : isSw
         ? bestScore >= 150
+        : isSingleLrHalf
+        ? bestScore >= 395
         : bestScore >= 785,
     };
   }

@@ -433,6 +433,7 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
     const isTeng = key.startsWith('TENG');
     const isComplete = key.startsWith('FULL_COMPLETE') || key.startsWith('FULL_MINI30');
     const isSw = key.startsWith('SPK_') || key.startsWith('WRT_');
+    const isSingleLrHalf = key.startsWith('LR_LISTEN_') || key.startsWith('LR_READ_');
     const bestScore = isTeng ? Number(r.best_raw || 0) : Number(r.best_scaled || 0);
     const maxScore = isTeng
       ? Number(r.max_raw || 30)
@@ -460,6 +461,8 @@ export function getTestAttemptSummaries(): Record<string, TestAttemptSummary> {
         ? bestScore >= 1095
         : isSw
         ? bestScore >= 150
+        : isSingleLrHalf
+        ? bestScore >= 395
         : bestScore >= 785,
     };
   }

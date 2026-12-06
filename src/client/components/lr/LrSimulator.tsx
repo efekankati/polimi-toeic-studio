@@ -108,6 +108,23 @@ export default function LrSimulator({
     updatedAt: string;
   } | null>(null);
 
+  const latestCheckpointRef = useRef<{
+    moduleKind: 'lr';
+    label: string;
+    state: Record<string, unknown>;
+  } | null>(null);
+
+  function resolveLrPartKey(cfg: typeof config): string {
+    const testNum = cfg.testNumber || 1;
+    if (cfg.mode === 'mock') return `LR_MOCK_TEST_${testNum}`;
+    if (cfg.preset === 'listening_mini10') return `LR_LISTEN_MINI10_TEST_${testNum}`;
+    if (cfg.preset === 'reading_mini10') return `LR_READ_MINI10_TEST_${testNum}`;
+    if (cfg.preset === 'listening_mini') return `LR_LISTEN_MINI_TEST_${testNum}`;
+    if (cfg.preset === 'reading_mini') return `LR_READ_MINI_TEST_${testNum}`;
+    if (cfg.preset) return `LR_MINI_TEST_${testNum}`;
+    return `LR_DRILL_${cfg.part || 'custom'}`;
+  }
+
   const sessionKey = useMemo(() => {
     const t = config.testNumber || 1;
     if (config.mode === 'mock') return `lr_mock_t${t}`;
@@ -191,13 +208,7 @@ export default function LrSimulator({
   }, [sessionKey]);
 
   useEffect(() => {
-    const isMock = config.mode === 'mock';
-    const testNum = config.testNumber || 1;
-    const pKey = isMock
-      ? `LR_MOCK_TEST_${testNum}`
-      : config.preset
-      ? `LR_MINI_TEST_${testNum}`
-      : `LR_DRILL_${config.part || 'custom'}`;
+    const pKey = resolveLrPartKey(config);
 
     let cancelled = false;
     setPastSummary(null);
@@ -250,11 +261,17 @@ export default function LrSimulator({
       : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  // Auto-save mid-exam checkpoint to SQLite
+  // Auto-save mid-exam checkpoint to SQLite / Supabase (and flush on unmount so section switches never lose answers)
   useEffect(() => {
-    if (!hydrated || submittedResult || !groups.length) return;
+    if (!hydrated || submittedResult || !groups.length) {
+      if (submittedResult) latestCheckpointRef.current = null;
+      return;
+    }
     const answeredCount = Object.keys(answers).length;
-    if (answeredCount === 0 && groupIdx === 0) return;
+    if (answeredCount === 0 && groupIdx === 0) {
+      latestCheckpointRef.current = null;
+      return;
+    }
 
     const buildPayload = () => ({
       moduleKind: 'lr' as const,
@@ -273,13 +290,19 @@ export default function LrSimulator({
       },
     });
 
+    latestCheckpointRef.current = buildPayload();
+
     const t = setTimeout(() => {
-      clientApi.saveCheckpoint(sessionKey, buildPayload()).catch(() => {});
+      const payload = buildPayload();
+      latestCheckpointRef.current = null;
+      clientApi.saveCheckpoint(sessionKey, payload).catch(() => {});
     }, 900);
 
     const handleHide = () => {
       if (document.visibilityState === 'hidden') {
-        clientApi.saveCheckpoint(sessionKey, buildPayload(), true).catch(() => {});
+        const payload = buildPayload();
+        latestCheckpointRef.current = null;
+        clientApi.saveCheckpoint(sessionKey, payload, true).catch(() => {});
       }
     };
     document.addEventListener('visibilitychange', handleHide);
@@ -290,6 +313,15 @@ export default function LrSimulator({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, submittedResult, groups, groupIdx, answers, flagged, playedOnce, studyMode]);
+
+  useEffect(() => {
+    return () => {
+      if (latestCheckpointRef.current) {
+        clientApi.saveCheckpoint(sessionKey, latestCheckpointRef.current, true).catch(() => {});
+        latestCheckpointRef.current = null;
+      }
+    };
+  }, [sessionKey]);
 
   const activeGroup = groups[groupIdx];
 
@@ -357,6 +389,7 @@ export default function LrSimulator({
 
   async function handleFinishTest() {
     stopAllSpeech();
+    latestCheckpointRef.current = null;
     await clientApi.deleteCheckpoint(sessionKey).catch(() => {});
     const res = await clientApi.submitLrAttempt({
       mode: config.mode === 'mock' ? 'mock' : 'mini',
@@ -412,11 +445,7 @@ export default function LrSimulator({
   if (inBriefing && !submittedResult) {
     const isMock = config.mode === 'mock';
     const testNum = config.testNumber || 1;
-    const partKey = isMock
-      ? `LR_MOCK_TEST_${testNum}`
-      : config.preset
-      ? `LR_MINI_TEST_${testNum}`
-      : `LR_DRILL_${config.part || 'custom'}`;
+    const partKey = resolveLrPartKey(config);
 
     return (
       <TestBriefingCard

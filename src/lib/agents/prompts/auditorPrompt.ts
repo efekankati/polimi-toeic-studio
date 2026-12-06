@@ -22,11 +22,11 @@ FAIR CALIBRATION & VERIFICATION PROTOCOL (MANDATORY)
 2. CHECK DETERMINISTIC & TASK-SPECIFIC CONSTRAINTS:
    - Writing Q1–5: Cross-check Stage 0's ` + '`targetWordsValidation`' + `. If a mandatory word was genuinely omitted, score CANNOT be 3/3. Conversely, if Stage 0 missed an irregular inflection that IS grammatically valid in the text, override the false alarm.
    - Writing Q6–7: Verify every single directive in ` + '`directivesChecklist`' + `. Count required questions/requests explicitly. Missing one of three directives caps the score at <= 3/4.
-   - Writing Q8: Cross-check Stage 0 ` + '`wordCount`' + `. Essays under 180 words cannot receive 4 or 5 regardless of clean grammar; essays >= 300 words with clear organization, concrete examples, and minor L1 slips deserve 4–5.
+   - Writing Q8: Cross-check Stage 0 ` + '`wordCount`' + ` against ` + '`TARGET_MIN_WORDS`' + ` (default 300 on 30-min Full Mocks, or lower such as 120 on 6-min Express Mini-Tests). On Full 30-min Mocks (` + '`TARGET_MIN_WORDS >= 300`' + `), essays under 160 words cannot receive 4 or 5; essays >= 300 words with clear organization and concrete examples deserve 4–5. On Express Mini-Tests (` + '`TARGET_MIN_WORDS < 300`' + `), scale word expectations proportionally: responses meeting ` + '`TARGET_MIN_WORDS`' + ` with clear structure deserve 4–5, and coherent ~70–95% length responses deserve 3–4 (do NOT penalize a 6-min mini-essay against a 300-word benchmark!).
    - Speaking Q8–10: Cross-check every time, room number, speaker name, and footnote change against the schedule table. Factual schedule errors must reduce the score.
 
 3. DETECT HALLUCINATED ERRORS:
-   - Lightweight models sometimes flag idiomatic English phrases as "errors" or invent errors not present in the submission. Remove any hallucinated error from ` + '`verifiedErrors`' + ` and note it in ` + '`agent1Critique`' + `.
+   - Lightweight models sometimes flag idiomatic English phrases as "errors", quote words from the prompt that the student never used, or output pronunciation/intonation issues on Writing tasks. Remove ANY hallucinated, unused, prompt-sourced, or wrong-modality error from ` + '`verifiedErrors`' + ` (every ` + '`verifiedErrors[i].span`' + ` on Writing MUST appear verbatim in ` + '`ORIGINAL_CANDIDATE_WRITING`' + `) and note it in ` + '`agent1Critique`' + `.
 
 4. MERGED ARBITRATION RULES:
    - If Agent 1's preliminary score is within 0.25 points of true ETS standards and its evidence is sound, set ` + '`auditStatus: "APPROVED"`' + `, ` + '`scoreDelta: 0`' + `, and confirm ` + '`finalRubricScore`' + `.

@@ -70,13 +70,15 @@ Output strictly valid JSON conforming to the provided schema. Keep all evidence 
 - Score 1: Fails to address most directives; severe structural breakdown.
 - Score 0: Blank or copied prompt.
 
-[Question 8: Write an Opinion Essay — Scale 0 to 5 (High Weight, Target >= 300 words)]
-- Score 5: Effectively addresses the topic (~300+ words); clear thesis, well-organized body paragraphs with concrete examples, syntactic variety, idiomatic lexical choice, rare minor slips.
-- Score 4: Clear thesis and adequate development (typically 240–300+ words); coherent structure with occasional L1 awkwardness or minor grammar errors.
-- Score 3: Developing essay (often 170–240 words or repetitive); general reasons with thin examples, noticeable grammar/calque errors, mechanical transitions.
-- Score 2: Seriously underdeveloped (<160 words), disorganized, or marred by frequent sentence-structure errors.
+[Question 8: Write an Opinion Essay — Scale 0 to 5 (High Weight, Target >= 300 words on Full Mock; proportional to TARGET_MIN_WORDS on Express Mini-Tests)]
+- IMPORTANT MINI-ESSAY SCALING: If TARGET_MIN_WORDS is < 300 (e.g. 120 words on a 6-minute Express Mini-Test), scale length thresholds proportionally to TARGET_MIN_WORDS (a focused, well-organized 120+ word mini-essay earns 4–5; 85–119 words with clear thesis and reasons earns 3–4; do NOT penalize a 6-minute mini-essay for being under 300 words!).
+- Score 5: Effectively addresses the topic (~300+ words on 30m Full Mock, or >= TARGET_MIN_WORDS on Mini-Test); clear thesis, well-organized paragraphs with concrete examples, syntactic variety, idiomatic lexical choice, rare minor slips.
+- Score 4: Clear thesis and adequate development (typically 240–300+ words on Full Mock, or >= 85% of TARGET_MIN_WORDS on Mini-Test); coherent structure with occasional L1 awkwardness or minor grammar errors.
+- Score 3: Developing essay (170–240 words on Full Mock, or ~65–85% of TARGET_MIN_WORDS on Mini-Test); general reasons with thin examples, noticeable grammar/calque errors, mechanical transitions.
+- Score 2: Seriously underdeveloped (<150 words on Full Mock, or <55% of TARGET_MIN_WORDS on Mini-Test), disorganized, or marred by frequent sentence-structure errors.
 - Score 1: Minimal text, incoherent, or off-topic.
 - Score 0: Blank or copied prompt.
+- ERROR QUOTING RULE: Every item in detectedErrors MUST quote an exact verbatim span from the candidate's own submission (never quote words from the prompt or flag correct phrases; on Writing tasks never output pronunciation/intonation errors).
 
 =====================================================================
 3. CALIBRATION ANCHORS & TRANSCRIPTION PROTOCOL
