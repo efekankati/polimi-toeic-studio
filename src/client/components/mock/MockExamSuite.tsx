@@ -35,6 +35,7 @@ export default function MockExamSuite({
 }: Props) {
   const [category, setCategory] = useState<MockCategory>('complete_full');
   const [completeSubMode, setCompleteSubMode] = useState<'mini30' | 'full'>('mini30');
+  const [lrMiniSubMode, setLrMiniSubMode] = useState<'mini25' | 'listening_mini' | 'reading_mini'>('mini25');
   const [speakingSubMode, setSpeakingSubMode] = useState<'mock' | 'mini'>('mock');
   const [writingSubMode, setWritingSubMode] = useState<'mock' | 'mini'>('mock');
   const [showCustomBuilder, setShowCustomBuilder] = useState(false);
@@ -119,6 +120,33 @@ export default function MockExamSuite({
             >
               Full Complete (249 Items • ~3.5h)
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-mode selector for L&R Mini-Test (Balanced vs Listening-Only vs Reading-Only) */}
+      {category === 'lr_mini' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E]/40 text-xs font-semibold">
+          <span className="text-slate-500 px-2">Mini-Test Focus:</span>
+          <div className="flex flex-wrap gap-1">
+            {[
+              { id: 'mini25' as const, label: 'Balanced L+R (25 Q • 15m)' },
+              { id: 'listening_mini' as const, label: 'Listening Only (25 Q • 15m)' },
+              { id: 'reading_mini' as const, label: 'Reading Only (25 Q • 15m)' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setLrMiniSubMode(opt.id)}
+                className={`px-3 py-1.5 rounded-lg transition ${
+                  lrMiniSubMode === opt.id
+                    ? 'bg-white dark:bg-[#1C1C1E] text-[#007AFF] shadow-2xs font-bold'
+                    : 'text-slate-500'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -220,17 +248,33 @@ export default function MockExamSuite({
                 title: `Full TOEIC L&R Exam • Test ${testNum}`,
               });
           } else if (category === 'lr_mini') {
-            partKey = `LR_MINI_TEST_${testNum}`;
+            partKey =
+              lrMiniSubMode === 'listening_mini'
+                ? `LR_LISTEN_MINI_TEST_${testNum}`
+                : lrMiniSubMode === 'reading_mini'
+                ? `LR_READ_MINI_TEST_${testNum}`
+                : `LR_MINI_TEST_${testNum}`;
             durationLabel = '15 Minutes';
-            questionsLabel = '25 Questions (Balanced Slice)';
-            targetLabel = 'Scaled 10–990 Projection';
+            questionsLabel =
+              lrMiniSubMode === 'listening_mini'
+                ? '25 Listening Q (Parts 1–4 • Preloaded Audio)'
+                : lrMiniSubMode === 'reading_mini'
+                ? '25 Reading Q (Parts 5–7)'
+                : '25 Questions (Balanced L+R Slice)';
+            targetLabel =
+              lrMiniSubMode === 'mini25' ? 'Scaled 10–990 Projection' : 'Scaled 5–495 Section Score';
             onSelectTest = () =>
               onLaunchLr({
                 mode: 'mini',
                 testNumber: testNum,
-                preset: 'mini25',
+                preset: lrMiniSubMode,
                 durationMinutes: 15,
-                title: `L&R 15-Min Mini-Test • Test ${testNum}`,
+                title:
+                  lrMiniSubMode === 'listening_mini'
+                    ? `Listening Mini-Test (Parts 1–4) • Test ${testNum}`
+                    : lrMiniSubMode === 'reading_mini'
+                    ? `Reading Mini-Test (Parts 5–7) • Test ${testNum}`
+                    : `L&R 15-Min Mini-Test • Test ${testNum}`,
               });
           } else if (category === 'speaking') {
             const isMock = speakingSubMode === 'mock';
@@ -286,7 +330,11 @@ export default function MockExamSuite({
                     : category === 'lr_mock'
                     ? `Full TOEIC Mock — Test ${testNum}`
                     : category === 'lr_mini'
-                    ? `Express Mini-Test — Test ${testNum}`
+                    ? lrMiniSubMode === 'listening_mini'
+                      ? `Listening Mini-Test — Test ${testNum}`
+                      : lrMiniSubMode === 'reading_mini'
+                      ? `Reading Mini-Test — Test ${testNum}`
+                      : `Express Mini-Test — Test ${testNum}`
                     : category === 'speaking'
                     ? `Speaking ${speakingSubMode === 'mock' ? 'Mock' : 'Mini'} — Test ${testNum}`
                     : category === 'writing'

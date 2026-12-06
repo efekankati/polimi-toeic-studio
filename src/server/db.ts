@@ -883,7 +883,9 @@ export function getDashboardAndTelemetry() {
 
   const recentEvaluations = (
     db
-      .prepare('SELECT evaluation_json FROM ai_eval_cache ORDER BY created_at DESC LIMIT 10')
+      .prepare(
+        "SELECT evaluation_json FROM ai_eval_cache WHERE modality IN ('speaking', 'writing') ORDER BY created_at DESC LIMIT 10"
+      )
       .all() as Array<{ evaluation_json: string }>
   ).map((r) => JSON.parse(r.evaluation_json) as MultiAgentEvaluation);
 
@@ -1017,7 +1019,7 @@ export function resetAllProgress(): { backupPath: string } {
       DELETE FROM part_accuracy_stats;
       DELETE FROM srs_mistakes;
       DELETE FROM session_checkpoints;
-      DELETE FROM ai_eval_cache;
+      DELETE FROM ai_eval_cache WHERE modality != 'tts';
     `);
     db.prepare(
       `INSERT INTO kv_settings (key, value_json) VALUES ('progressResetEpoch', ?)

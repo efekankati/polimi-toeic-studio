@@ -21,6 +21,7 @@ import {
   type RecordedAudioResult,
   playExamBeep,
   playPromptOrScript,
+  preloadAudioBatch,
   stopAllSpeech,
   unlockSafariAudio,
 } from '../../utils/safariAudio';
@@ -143,6 +144,23 @@ export default function SpeakingSimulator({
   }, [initialQuestionNumber, sessionKey, mode, testNumber, partKey]);
 
   const activeTask = tasks[taskIdx];
+
+  // Preload spoken Speaking prompts (Q5-Q10) in background so prompt playback starts with 0ms delay
+  useEffect(() => {
+    if (!settings.hasApiKey || !tasks.length) return;
+    const promptTasks = tasks.filter((t) => Boolean(t.audioPromptScript));
+    if (!promptTasks.length) return;
+    const abortCtrl = new AbortController();
+    preloadAudioBatch(
+      promptTasks.map((t) => ({
+        id: t.id,
+        script: t.audioPromptScript!,
+        accent: t.accent || 'US',
+      })),
+      { concurrency: 2, signal: abortCtrl.signal }
+    ).catch(() => {});
+    return () => abortCtrl.abort();
+  }, [tasks, settings.hasApiKey]);
 
   function stopTakePlayback() {
     if (playbackAudioRef.current) {

@@ -40,12 +40,14 @@ import {
 import {
   type WorkerEnv,
   getCachedEvaluation,
+  getCachedTtsAudio,
   getEffectiveGeminiApiKey,
   getPublicSettings,
   logTokenTelemetry,
   recordExamAttempt,
   recordPartAccuracy,
   saveCachedEvaluation,
+  saveCachedTtsAudio,
   upsertSrsMistake,
 } from './supabaseStore';
 
@@ -885,10 +887,10 @@ export async function synthesizeTtsWorker(
   const key = sha256Hex(`tts:${modelName}:${accent}:${params.script.trim()}`);
   const cacheUrl = `https://tts-cache.polimi-toeic.internal/${key}`;
 
-  // Check Cloudflare Edge Cache first
+  // 1. Check Cloudflare Edge Cache first
   const edgeCache = (caches as unknown as { default?: Cache }).default;
   if (edgeCache) {
-    const hit = await edgeCache.match(cacheUrl);
+    const hit = await edgeCache.match(cacheUrl).catch(() => undefined);
     if (hit) {
       const dataUrl = await hit.text();
       if (dataUrl.startsWith('data:audio/')) {
@@ -907,6 +909,37 @@ export async function synthesizeTtsWorker(
         return { audioUrl: dataUrl, fromCache: true };
       }
     }
+  }
+
+  // 2. Check Permanent Supabase TTS Cache ($0 across all retakes, devices, and users!)
+  const supabaseCachedUrl = await getCachedTtsAudio(env, key);
+  if (supabaseCachedUrl) {
+    if (edgeCache) {
+      await edgeCache
+        .put(
+          cacheUrl,
+          new Response(supabaseCachedUrl, {
+            headers: {
+              'Content-Type': 'text/plain',
+              'Cache-Control': 'public, max-age=2592000',
+            },
+          })
+        )
+        .catch(() => {});
+    }
+    await logTokenTelemetry(env, {
+      purpose: 'tts_supabase_cache_hit',
+      stage: 'tts_cache',
+      modelName,
+      thinkingLevel: 'minimal',
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      thinkingTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      cacheHit: 1,
+    }).catch(() => {});
+    return { audioUrl: supabaseCachedUrl, fromCache: true };
   }
 
   const ai = await getWorkerGenAiClient(env);
@@ -994,6 +1027,14 @@ export async function synthesizeTtsWorker(
       )
       .catch(() => {});
   }
+
+  // Persist permanently to Supabase so retakes across any user/device never spend credits again
+  await saveCachedTtsAudio(env, {
+    rawKey: key,
+    accent,
+    modelName,
+    dataUrl,
+  });
 
   const usage = response.usageMetadata;
   const inputTokens = usage?.promptTokenCount ?? 0;
@@ -1090,6 +1131,20 @@ export async function generateOnDemandLrDrillWorker(
     if (group.questions.length > 0) {
       saved.push(group);
     }
+  }
+
+  // Pre-synthesize & cache HD TTS audio into Supabase immediately when creating a new Listening test!
+  if (section === 'listening' && saved.length > 0) {
+    await Promise.allSettled(
+      saved.map(async (group) => {
+        if (!group.audioScript) return;
+        const tts = await synthesizeTtsWorker(env, {
+          script: group.audioScript,
+          accent: group.accent || 'US',
+        });
+        group.ttsAudioUrl = tts.audioUrl;
+      })
+    );
   }
 
   return saved;
