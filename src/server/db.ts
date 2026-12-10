@@ -159,6 +159,7 @@ export function initDatabase(): void {
 
     CREATE TABLE IF NOT EXISTS token_telemetry (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      remote_id TEXT,
       purpose TEXT NOT NULL,
       stage TEXT NOT NULL,
       model_name TEXT NOT NULL,
@@ -197,6 +198,13 @@ export function initDatabase(): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+
+  // Safe migration for existing local SQLite databases missing remote_id on token_telemetry
+  const telCols = db.prepare('PRAGMA table_info(token_telemetry)').all() as Array<{ name: string }>;
+  if (!telCols.some((c) => c.name === 'remote_id')) {
+    db.exec('ALTER TABLE token_telemetry ADD COLUMN remote_id TEXT;');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_token_telemetry_remote_id ON token_telemetry(remote_id);');
 
   // Initialize default settings if missing
   const upsertSetting = db.prepare(`
@@ -821,11 +829,13 @@ export function logTokenTelemetry(entry: {
   cacheHit?: number;
 }): void {
   const createdAt = new Date().toISOString();
-  const res = db.prepare(`
+  const remoteId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  db.prepare(`
     INSERT INTO token_telemetry
-      (purpose, stage, model_name, thinking_level, input_tokens, cached_input_tokens, thinking_tokens, output_tokens, cost_usd, cache_hit, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (remote_id, purpose, stage, model_name, thinking_level, input_tokens, cached_input_tokens, thinking_tokens, output_tokens, cost_usd, cache_hit, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
+    remoteId,
     entry.purpose,
     entry.stage,
     entry.modelName,
@@ -841,7 +851,7 @@ export function logTokenTelemetry(entry: {
   syncUpsert(
     'toeic_token_telemetry',
     {
-      id: `${Date.now()}-${String(res.lastInsertRowid)}`,
+      id: remoteId,
       purpose: entry.purpose,
       stage: entry.stage,
       model_name: entry.modelName,
@@ -860,7 +870,7 @@ export function logTokenTelemetry(entry: {
 
 export function getDashboardAndTelemetry() {
   const recentAttempts = db
-    .prepare('SELECT * FROM exam_attempts ORDER BY id DESC, created_at DESC LIMIT 25')
+    .prepare('SELECT * FROM exam_attempts ORDER BY created_at DESC, id DESC LIMIT 25')
     .all() as Array<Record<string, unknown>>;
 
   // Rolling scores for Polimi Goal Rings
