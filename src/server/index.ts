@@ -137,6 +137,16 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// Safe manual Cloud -> Local pull endpoint (never overwrites or deletes Supabase rows)
+app.post('/api/sync/supabase', async (_req, res) => {
+  try {
+    const result = await hydrateFromSupabase();
+    res.json({ ok: true, ...result });
+  } catch (err: unknown) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // Bootstrap: Settings + Dashboard Goal Rings + Question Bank Summary + SRS Due Count + Cost Tracker
 app.get('/api/bootstrap', (_req, res) => {
   try {

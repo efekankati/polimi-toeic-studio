@@ -32,14 +32,28 @@ function buildHeaders(key: string, extra?: Record<string, string>): Record<strin
 async function fetchTable<T>(table: string, query = 'select=*'): Promise<T[]> {
   const cfg = getSupabaseConfig();
   if (!cfg) return [];
-  const res = await fetch(`${cfg.url}/rest/v1/${table}?${query}`, {
-    headers: buildHeaders(cfg.key),
-    signal: AbortSignal.timeout(12_000),
-  });
-  if (!res.ok) {
-    throw new Error(`Supabase GET ${table} failed (${res.status}): ${await res.text()}`);
+
+  const pageSize = 1000;
+  const allRows: T[] = [];
+  let offset = 0;
+
+  while (true) {
+    const sep = query.includes('?') ? '&' : '';
+    const pagedQuery = `${query}${sep ? '' : '&'}limit=${pageSize}&offset=${offset}`;
+    const res = await fetch(`${cfg.url}/rest/v1/${table}?${pagedQuery}`, {
+      headers: buildHeaders(cfg.key),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Supabase GET ${table} failed (${res.status}): ${await res.text()}`);
+    }
+    const page = (await res.json()) as T[];
+    allRows.push(...page);
+    if (page.length < pageSize) break;
+    offset += pageSize;
   }
-  return (await res.json()) as T[];
+
+  return allRows;
 }
 
 export async function fetchCachedTtsFromSupabase(rawKey: string): Promise<string | null> {
@@ -210,9 +224,14 @@ export async function hydrateSqliteFromSupabase(
       counts.attempts = attempts.length;
 
       const insPart = db.prepare(`
-        INSERT OR REPLACE INTO part_accuracy_stats
+        INSERT INTO part_accuracy_stats
           (bucket_key, attempts_count, score_sum, max_sum, updated_at)
         VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(bucket_key) DO UPDATE SET
+          attempts_count = CASE WHEN excluded.attempts_count >= part_accuracy_stats.attempts_count THEN excluded.attempts_count ELSE part_accuracy_stats.attempts_count END,
+          score_sum = CASE WHEN excluded.attempts_count >= part_accuracy_stats.attempts_count THEN excluded.score_sum ELSE part_accuracy_stats.score_sum END,
+          max_sum = CASE WHEN excluded.attempts_count >= part_accuracy_stats.attempts_count THEN excluded.max_sum ELSE part_accuracy_stats.max_sum END,
+          updated_at = CASE WHEN excluded.attempts_count >= part_accuracy_stats.attempts_count THEN excluded.updated_at ELSE part_accuracy_stats.updated_at END
       `);
       for (const p of partStats) {
         insPart.run(
@@ -276,6 +295,11 @@ export async function hydrateSqliteFromSupabase(
           (sha256_key, task_id, modality, question_number, evaluation_json, hit_count, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
+      const insIdeas = db.prepare(`
+        INSERT OR REPLACE INTO writing_ideas_cache
+          (task_id, ideas_json, created_at)
+        VALUES (?, ?, ?)
+      `);
       for (const e of evalCache) {
         insCache.run(
           String(e.sha256_key),
@@ -286,18 +310,26 @@ export async function hydrateSqliteFromSupabase(
           Number(e.hit_count || 1),
           String(e.created_at || new Date().toISOString())
         );
+        if (String(e.modality) === 'q8_ideas') {
+          insIdeas.run(
+            String(e.task_id),
+            String(e.evaluation_json),
+            String(e.created_at || new Date().toISOString())
+          );
+        }
       }
       counts.evalCache = evalCache.length;
 
+      // Non-destructive telemetry hydration: insert missing remote rows by remote_id without wiping local telemetry
       if (telemetry.length > 0) {
-        db.exec('DELETE FROM token_telemetry');
         const insTel = db.prepare(`
-          INSERT INTO token_telemetry
-            (purpose, stage, model_name, thinking_level, input_tokens, cached_input_tokens, thinking_tokens, output_tokens, cost_usd, cache_hit, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT OR IGNORE INTO token_telemetry
+            (remote_id, purpose, stage, model_name, thinking_level, input_tokens, cached_input_tokens, thinking_tokens, output_tokens, cost_usd, cache_hit, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const t of telemetry) {
           insTel.run(
+            String(t.id),
             String(t.purpose),
             String(t.stage),
             String(t.model_name),
